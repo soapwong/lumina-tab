@@ -1,0 +1,249 @@
+import { useState, type DragEvent, type MouseEvent } from 'react';
+import { MoreHorizontal, Star } from 'lucide-react';
+import type { BookmarkItem } from '../types/bookmark';
+import type { CardDensity } from '../types/settings';
+import { useBookmarkStore } from '../store/useBookmarkStore';
+import { useSettingsStore } from '../store/useSettingsStore';
+import { FaviconAvatar } from './FaviconAvatar';
+
+interface BookmarkCardProps {
+  bookmark: BookmarkItem;
+  density: CardDensity;
+  openInNewTab: boolean;
+  onContextMenu: (e: MouseEvent, bookmark: BookmarkItem) => void;
+  onOpenMenuButton: (e: MouseEvent, bookmark: BookmarkItem) => void;
+  compactPill?: boolean;
+}
+
+export function BookmarkCard({
+  bookmark,
+  density,
+  openInNewTab,
+  onContextMenu,
+  onOpenMenuButton,
+  compactPill = false,
+}: BookmarkCardProps) {
+  const dragPayload = useBookmarkStore((s) => s.dragPayload);
+  const setDragPayload = useBookmarkStore((s) => s.setDragPayload);
+  const moveNode = useBookmarkStore((s) => s.moveNode);
+  const starredIds = useSettingsStore((s) => s.settings.starredBookmarkIds);
+  const toggleStarBookmark = useSettingsStore((s) => s.toggleStarBookmark);
+
+  const [dropSide, setDropSide] = useState<'before' | 'after' | null>(null);
+  const isStarred = starredIds.includes(bookmark.id);
+  const isBeingDragged = dragPayload?.kind === 'bookmark' && dragPayload.id === bookmark.id;
+
+  const handleDragStart = (e: DragEvent<HTMLAnchorElement>) => {
+    e.stopPropagation();
+    const payload = {
+      kind: 'bookmark' as const,
+      id: bookmark.id,
+      parentId: bookmark.parentId,
+      index: bookmark.index,
+      title: bookmark.title,
+    };
+    setDragPayload(payload);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', bookmark.url);
+    e.dataTransfer.setData('application/x-lumina-drag', JSON.stringify(payload));
+  };
+
+  const handleDragOver = (e: DragEvent<HTMLAnchorElement>) => {
+    if (!dragPayload || dragPayload.kind !== 'bookmark' || dragPayload.id === bookmark.id) {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'move';
+    const rect = e.currentTarget.getBoundingClientRect();
+    const midX = rect.left + rect.width / 2;
+    setDropSide(e.clientX < midX ? 'before' : 'after');
+  };
+
+  const handleDragLeave = () => {
+    setDropSide(null);
+  };
+
+  const handleDrop = (e: DragEvent<HTMLAnchorElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const side = dropSide ?? 'after';
+    setDropSide(null);
+
+    if (!dragPayload || dragPayload.kind !== 'bookmark' || dragPayload.id === bookmark.id) {
+      return;
+    }
+
+    const targetIndex = side === 'before' ? bookmark.index : bookmark.index + 1;
+    const sameParent = dragPayload.parentId === bookmark.parentId;
+    // Skip no-op drop on immediate adjacent gap
+    if (sameParent && (targetIndex === dragPayload.index || targetIndex === dragPayload.index + 1)) {
+      setDragPayload(null);
+      return;
+    }
+
+    setDragPayload(null);
+    void moveNode(
+      dragPayload.id,
+      { parentId: bookmark.parentId, index: targetIndex },
+      sameParent ? '已调整书签顺序' : `已移动「${dragPayload.title}」`
+    );
+  };
+
+  const handleDragEnd = () => {
+    setDropSide(null);
+    setDragPayload(null);
+  };
+
+  if (compactPill) {
+    return (
+      <a
+        href={bookmark.url}
+        target={openInNewTab ? '_blank' : '_self'}
+        rel={openInNewTab ? 'noopener noreferrer' : undefined}
+        draggable
+        onDragStart={handleDragStart}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+        onDragEnd={handleDragEnd}
+        onContextMenu={(e) => onContextMenu(e, bookmark)}
+        title={`${bookmark.title}\n${bookmark.url}`}
+        className={`lumina-card group relative inline-flex items-center gap-2.5 px-3 py-2 rounded-xl text-left max-w-[220px] no-underline cursor-pointer ${
+          isBeingDragged ? 'opacity-40 scale-95' : ''
+        }`}
+      >
+        {dropSide === 'before' && (
+          <span
+            className="pointer-events-none absolute -left-[5px] top-1.5 bottom-1.5 w-[3px] rounded-full"
+            style={{ backgroundColor: 'var(--accent)' }}
+          />
+        )}
+        {dropSide === 'after' && (
+          <span
+            className="pointer-events-none absolute -right-[5px] top-1.5 bottom-1.5 w-[3px] rounded-full"
+            style={{ backgroundColor: 'var(--accent)' }}
+          />
+        )}
+        <FaviconAvatar url={bookmark.url} title={bookmark.title} domain={bookmark.domain} size="sm" />
+        <span
+          className="text-[13px] font-medium truncate leading-tight"
+          style={{ color: 'var(--text-primary)' }}
+        >
+          {bookmark.title}
+        </span>
+        {isStarred && (
+          <Star className="w-3 h-3 shrink-0 fill-amber-400 text-amber-400" />
+        )}
+      </a>
+    );
+  }
+
+  const avatarSize = density === 'compact' ? 'sm' : density === 'spacious' ? 'lg' : 'md';
+  const paddingClass =
+    density === 'compact'
+      ? 'px-2.5 py-2 gap-2.5 rounded-xl'
+      : density === 'spacious'
+        ? 'px-3.5 py-3.5 gap-3.5 rounded-2xl'
+        : 'px-3 py-2.5 gap-3 rounded-[14px]';
+
+  return (
+    <a
+      href={bookmark.url}
+      target={openInNewTab ? '_blank' : '_self'}
+      rel={openInNewTab ? 'noopener noreferrer' : undefined}
+      draggable
+      onDragStart={handleDragStart}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+      onDragEnd={handleDragEnd}
+      onContextMenu={(e) => onContextMenu(e, bookmark)}
+      title={`${bookmark.title}\n${bookmark.url}`}
+      className={`lumina-card group relative flex items-center min-w-0 no-underline cursor-pointer ${paddingClass} ${
+        isBeingDragged ? 'opacity-40 scale-[0.97]' : ''
+      }`}
+    >
+      {/* Insertion Indicator Bar */}
+      {dropSide === 'before' && (
+        <span
+          className="pointer-events-none absolute -left-[6px] top-2 bottom-2 w-[3px] rounded-full z-10 shadow-sm"
+          style={{ backgroundColor: 'var(--accent)' }}
+        />
+      )}
+      {dropSide === 'after' && (
+        <span
+          className="pointer-events-none absolute -right-[6px] top-2 bottom-2 w-[3px] rounded-full z-10 shadow-sm"
+          style={{ backgroundColor: 'var(--accent)' }}
+        />
+      )}
+
+      <FaviconAvatar
+        url={bookmark.url}
+        title={bookmark.title}
+        domain={bookmark.domain}
+        size={avatarSize}
+      />
+
+      <div className="min-w-0 flex-1 pr-1">
+        <div
+          className={`font-medium leading-snug ${
+            density === 'spacious'
+              ? 'text-[14px] line-clamp-2'
+              : density === 'compact'
+                ? 'text-[13px] truncate'
+                : 'text-[13.5px] truncate'
+          }`}
+          style={{ color: 'var(--text-primary)' }}
+        >
+          {bookmark.title}
+        </div>
+        {density !== 'compact' && (
+          <div
+            className="text-[11.5px] truncate mt-0.5 leading-tight"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            {bookmark.domain}
+          </div>
+        )}
+      </div>
+
+      {/* Subtle hover micro-actions (Star + More Menu) */}
+      <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-150 bg-white/92 backdrop-blur-sm rounded-lg px-0.5 py-0.5 shadow-sm border border-black/[0.06]">
+        <button
+          type="button"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            toggleStarBookmark(bookmark.id);
+          }}
+          title={isStarred ? '取消星标置顶' : '加入星标常用'}
+          className="p-1 rounded-md hover:bg-amber-50 transition-colors cursor-pointer"
+        >
+          <Star
+            className={`w-3.5 h-3.5 ${
+              isStarred ? 'fill-amber-400 text-amber-400' : 'text-slate-400 hover:text-amber-500'
+            }`}
+          />
+        </button>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onOpenMenuButton(e, bookmark);
+          }}
+          title="更多操作（编辑 / 删除）"
+          className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+        >
+          <MoreHorizontal className="w-3.5 h-3.5" />
+        </button>
+      </div>
+
+      {/* Persistent tiny amber indicator when starred (hidden on hover since full controls appear) */}
+      {isStarred && (
+        <Star className="w-3 h-3 shrink-0 fill-amber-400 text-amber-400 group-hover:opacity-0 transition-opacity" />
+      )}
+    </a>
+  );
+}

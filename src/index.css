@@ -1,0 +1,173 @@
+@import 'tailwindcss';
+@import './styles/themes.css';
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  html {
+    font-family:
+      'Inter',
+      'PingFang SC',
+      'Hiragino Sans GB',
+      'Microsoft YaHei UI',
+      'Segoe UI',
+      system-ui,
+      -apple-system,
+      sans-serif;
+    color: var(--text-primary);
+    background-color: var(--bg-page);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    color: var(--text-primary);
+    background-color: var(--bg-page);
+    overflow-x: hidden;
+  }
+
+  button,
+  input,
+  select {
+    font: inherit;
+  }
+}
+
+/* Custom sleek scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.22);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.38);
+}
+
+/* Luminous preset wallpaper canvases (all bright daylight palettes) */
+.wallpaper-preset-sky-mesh {
+  background:
+    radial-gradient(circle at 18% 20%, #bae6fd 0%, transparent 48%),
+    radial-gradient(circle at 82% 16%, #ddd6fe 0%, transparent 46%),
+    radial-gradient(circle at 65% 82%, #bfdbfe 0%, transparent 50%),
+    radial-gradient(circle at 15% 86%, #cffafe 0%, transparent 48%),
+    linear-gradient(135deg, #f0f9ff 0%, #eef2ff 50%, #f8fafc 100%);
+}
+
+.wallpaper-preset-peach-cloud {
+  background:
+    radial-gradient(circle at 16% 18%, #fed7aa 0%, transparent 46%),
+    radial-gradient(circle at 84% 22%, #fbcfe8 0%, transparent 48%),
+    radial-gradient(circle at 52% 85%, #fde68a 0%, transparent 50%),
+    radial-gradient(circle at 86% 80%, #fecdd3 0%, transparent 46%),
+    linear-gradient(135deg, #fff7ed 0%, #fdf2f8 52%, #fefce8 100%);
+}
+
+.wallpaper-preset-mint-breeze {
+  background:
+    radial-gradient(circle at 14% 22%, #a7f3d0 0%, transparent 46%),
+    radial-gradient(circle at 82% 18%, #bae6fd 0%, transparent 48%),
+    radial-gradient(circle at 62% 86%, #d9f99d 0%, transparent 48%),
+    radial-gradient(circle at 18% 82%, #99f6e4 0%, transparent 46%),
+    linear-gradient(135deg, #ecfdf5 0%, #f0fdfa 52%, #f0f9ff 100%);
+}
+
+/* Surface helpers */
+.lumina-glass-topbar {
+  background: var(--surface-topbar);
+  backdrop-filter: blur(var(--glass-blur)) saturate(165%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(165%);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.lumina-glass-sidebar {
+  background: var(--surface-sidebar);
+  backdrop-filter: blur(var(--glass-blur)) saturate(155%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(155%);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-section);
+}
+
+.lumina-section {
+  background: var(--surface-section);
+  backdrop-filter: blur(var(--glass-blur)) saturate(155%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(155%);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-section);
+}
+
+.lumina-card {
+  background: var(--surface-card);
+  border: 1px solid var(--border-card);
+  box-shadow: var(--shadow-card);
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms ease,
+    background-color 180ms ease;
+}
+
+.lumina-card:hover {
+  background: var(--surface-card-hover);
+  border-color: var(--border-card-hover);
+  box-shadow: var(--shadow-card-hover);
+  transform: translateY(-2px);
+}
+
+.lumina-popover {
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(22px) saturate(170%);
+  -webkit-backdrop-filter: blur(22px) saturate(170%);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-float);
+}
+
+/* Subtle fade-in for tab switch & modals */
+@keyframes luminaFadeSlide {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-lumina-fade {
+  animation: luminaFadeSlide 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Responsive Bookmark Grid densities */
+.bookmark-grid-compact {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
+  gap: 8px;
+}
+
+.bookmark-grid-comfortable {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(214px, 1fr));
+  gap: 11px;
+}
+
+.bookmark-grid-spacious {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(252px, 1fr));
+  gap: 14px;
+}
