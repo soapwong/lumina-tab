@@ -5,6 +5,7 @@ import {
   FolderPlus,
   Globe,
   Move,
+  Play,
   Plus,
   SearchX,
   Star,
@@ -14,7 +15,7 @@ import { buildSearchIndex, searchIndexedBookmarks } from './services/searchServi
 import { useBookmarkStore } from './store/useBookmarkStore';
 import { useSettingsStore } from './store/useSettingsStore';
 import type { BookmarkItem, CategoryNode, SubGroupNode } from './types/bookmark';
-import { SEARCH_ENGINES } from './types/settings';
+import { getSearchEngineConfig } from './types/settings';
 import { BookmarkCard } from './components/BookmarkCard';
 import { BookmarkModal, type ModalState } from './components/BookmarkModal';
 import { CategorySection } from './components/CategorySection';
@@ -203,8 +204,7 @@ export default function App() {
     return data.categories.filter((c) => c.id === focusedCategoryId);
   }, [data.categories, focusedCategoryId]);
 
-  const activeEngine =
-    SEARCH_ENGINES.find((e) => e.id === settings.searchEngine) ?? SEARCH_ENGINES[0];
+  const activeEngine = getSearchEngineConfig(settings.searchEngine);
 
   const isSearching = inlineSearch.trim().length > 0;
 
@@ -384,8 +384,16 @@ export default function App() {
                     color: 'var(--text-primary)',
                   }}
                 >
-                  <Globe className="w-3.5 h-3.5" style={{ color: activeEngine.accent }} />
-                  <span>用 {activeEngine.name} 搜索「{inlineSearch.trim()}」</span>
+                  {activeEngine.group === 'video' ? (
+                    <Play className="w-3.5 h-3.5 fill-current" style={{ color: activeEngine.accent }} />
+                  ) : (
+                    <Globe className="w-3.5 h-3.5" style={{ color: activeEngine.accent }} />
+                  )}
+                  <span>
+                    {activeEngine.group === 'video'
+                      ? `去 ${activeEngine.name} 搜视频「${inlineSearch.trim()}」`
+                      : `用 ${activeEngine.name} 搜索「${inlineSearch.trim()}」`}
+                  </span>
                   <ArrowUpRight className="w-3.5 h-3.5 opacity-60" />
                 </a>
               </div>
@@ -410,7 +418,9 @@ export default function App() {
                     收藏夹中未找到与「{inlineSearch.trim()}」匹配的页面
                   </p>
                   <p className="text-[12.5px]" style={{ color: 'var(--text-muted)' }}>
-                    按 Enter 键可直接使用 {activeEngine.name} 进行全网搜索
+                    {activeEngine.group === 'video'
+                      ? `按 Enter 键可直达 ${activeEngine.name} 搜索相关视频`
+                      : `按 Enter 键可直接使用 ${activeEngine.name} 进行全网搜索`}
                   </p>
                 </div>
               )}

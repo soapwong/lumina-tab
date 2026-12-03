@@ -4,7 +4,19 @@ export type SubCategoryViewMode = 'tiled' | 'tabs';
 
 export type CardDensity = 'compact' | 'comfortable' | 'spacious';
 
-export type SearchEngineId = 'bing' | 'google' | 'baidu' | 'duckduckgo';
+export type SearchEngineId =
+  | 'bilibili'
+  | 'iqiyi'
+  | 'qqvideo'
+  | 'mgtv'
+  | 'youtube'
+  | 'douyin'
+  | 'bing'
+  | 'google'
+  | 'baidu'
+  | 'duckduckgo';
+
+export type SearchSourceGroup = 'video' | 'web';
 
 export type AccentColorKey =
   | 'indigo'
@@ -48,7 +60,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   categoryViewOverrides: {},
   density: 'comfortable',
   openInNewTab: false,
-  searchEngine: 'bing',
+  searchEngine: 'bilibili',
   sidebarCollapsed: false,
   showQuickAccess: true,
   showStarredSection: true,
@@ -67,15 +79,67 @@ export interface SearchEngineConfig {
   id: SearchEngineId;
   name: string;
   shortLabel: string;
+  group: SearchSourceGroup;
   urlTemplate: string;
   accent: string;
 }
 
 export const SEARCH_ENGINES: SearchEngineConfig[] = [
+  // 视频网站搜索
+  {
+    id: 'bilibili',
+    name: '哔哩哔哩',
+    shortLabel: 'B站',
+    group: 'video',
+    urlTemplate: 'https://search.bilibili.com/all?keyword={q}',
+    accent: '#fb7299',
+  },
+  {
+    id: 'iqiyi',
+    name: '爱奇艺',
+    shortLabel: '爱奇艺',
+    group: 'video',
+    urlTemplate: 'https://so.iqiyi.com/so/q_{q}',
+    accent: '#00be06',
+  },
+  {
+    id: 'qqvideo',
+    name: '腾讯视频',
+    shortLabel: '腾讯视频',
+    group: 'video',
+    urlTemplate: 'https://v.qq.com/x/search/?q={q}',
+    accent: '#ff6a00',
+  },
+  {
+    id: 'mgtv',
+    name: '芒果TV',
+    shortLabel: '芒果TV',
+    group: 'video',
+    urlTemplate: 'https://so.mgtv.com/so?k={q}',
+    accent: '#ff5f00',
+  },
+  {
+    id: 'youtube',
+    name: 'YouTube',
+    shortLabel: 'YouTube',
+    group: 'video',
+    urlTemplate: 'https://www.youtube.com/results?search_query={q}',
+    accent: '#ff0033',
+  },
+  {
+    id: 'douyin',
+    name: '抖音',
+    shortLabel: '抖音',
+    group: 'video',
+    urlTemplate: 'https://www.douyin.com/search/{q}',
+    accent: '#fe2c55',
+  },
+  // 网页搜索引擎
   {
     id: 'bing',
     name: 'Bing 必应',
     shortLabel: 'Bing',
+    group: 'web',
     urlTemplate: 'https://www.bing.com/search?q={q}',
     accent: '#0284c7',
   },
@@ -83,6 +147,7 @@ export const SEARCH_ENGINES: SearchEngineConfig[] = [
     id: 'google',
     name: 'Google',
     shortLabel: 'Google',
+    group: 'web',
     urlTemplate: 'https://www.google.com/search?q={q}',
     accent: '#2563eb',
   },
@@ -90,6 +155,7 @@ export const SEARCH_ENGINES: SearchEngineConfig[] = [
     id: 'baidu',
     name: '百度',
     shortLabel: '百度',
+    group: 'web',
     urlTemplate: 'https://www.baidu.com/s?wd={q}',
     accent: '#4f46e5',
   },
@@ -97,10 +163,15 @@ export const SEARCH_ENGINES: SearchEngineConfig[] = [
     id: 'duckduckgo',
     name: 'DuckDuckGo',
     shortLabel: 'DDG',
+    group: 'web',
     urlTemplate: 'https://duckduckgo.com/?q={q}',
     accent: '#ea580c',
   },
 ];
+
+export function getSearchEngineConfig(id: SearchEngineId): SearchEngineConfig {
+  return SEARCH_ENGINES.find((e) => e.id === id) ?? SEARCH_ENGINES[0];
+}
 
 export const ACCENT_PALETTE: Record<
   AccentColorKey,

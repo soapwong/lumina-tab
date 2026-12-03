@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpRight, CornerDownLeft, Globe, Search, X } from 'lucide-react';
+import { ArrowUpRight, CornerDownLeft, Globe, Play, Search, X } from 'lucide-react';
 import type { BookmarkItem } from '../types/bookmark';
-import { SEARCH_ENGINES } from '../types/settings';
+import { getSearchEngineConfig } from '../types/settings';
 import { searchIndexedBookmarks, type IndexedBookmark } from '../services/searchService';
 import { useBookmarkStore } from '../store/useBookmarkStore';
 import { useSettingsStore } from '../store/useSettingsStore';
@@ -21,8 +21,7 @@ export function CommandPalette({ searchIndex, allBookmarks }: CommandPaletteProp
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const activeEngine =
-    SEARCH_ENGINES.find((e) => e.id === settings.searchEngine) ?? SEARCH_ENGINES[0];
+  const activeEngine = getSearchEngineConfig(settings.searchEngine);
 
   const results = useMemo(() => {
     if (!query.trim()) {
@@ -197,11 +196,26 @@ export function CommandPalette({ searchIndex, allBookmarks }: CommandPaletteProp
                 selectedIndex === results.length ? 'bg-indigo-50/90' : 'hover:bg-black/[0.03]'
               }`}
             >
-              <span className="w-6 h-6 rounded-lg bg-sky-50 border border-sky-200/70 flex items-center justify-center text-sky-600 shrink-0">
-                <Globe className="w-3.5 h-3.5" />
+              <span
+                className="w-6 h-6 rounded-lg border flex items-center justify-center shrink-0"
+                style={{
+                  backgroundColor: 'var(--surface-subtle)',
+                  borderColor: 'var(--border-subtle)',
+                  color: activeEngine.accent,
+                }}
+              >
+                {activeEngine.group === 'video' ? (
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                ) : (
+                  <Globe className="w-3.5 h-3.5" />
+                )}
               </span>
               <span className="flex-1 text-[13.5px] font-medium truncate" style={{ color: 'var(--text-primary)' }}>
-                使用 <strong style={{ color: activeEngine.accent }}>{activeEngine.name}</strong> 搜索「{query.trim()}」
+                {activeEngine.group === 'video' ? '去 ' : '使用 '}
+                <strong style={{ color: activeEngine.accent }}>{activeEngine.name}</strong>
+                {activeEngine.group === 'video'
+                  ? ` 搜视频「${query.trim()}」`
+                  : ` 搜索「${query.trim()}」`}
               </span>
               <ArrowUpRight className="w-4 h-4 text-slate-400 shrink-0" />
             </button>

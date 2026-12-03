@@ -1,17 +1,20 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   BookmarkPlus,
+  Check,
   ChevronDown,
   FolderPlus,
+  Globe,
   LayoutGrid,
   PanelLeftOpen,
   PanelTop,
+  Play,
   Plus,
   Search,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
-import { SEARCH_ENGINES } from '../types/settings';
+import { getSearchEngineConfig, SEARCH_ENGINES } from '../types/settings';
 import { useBookmarkStore } from '../store/useBookmarkStore';
 import { useSettingsStore } from '../store/useSettingsStore';
 
@@ -45,8 +48,9 @@ export function TopBar({
   const engineMenuRef = useRef<HTMLDivElement>(null);
   const addMenuRef = useRef<HTMLDivElement>(null);
 
-  const activeEngine =
-    SEARCH_ENGINES.find((e) => e.id === settings.searchEngine) ?? SEARCH_ENGINES[0];
+  const activeEngine = getSearchEngineConfig(settings.searchEngine);
+  const videoEngines = SEARCH_ENGINES.filter((e) => e.group === 'video');
+  const webEngines = SEARCH_ENGINES.filter((e) => e.group === 'web');
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -132,47 +136,107 @@ export function TopBar({
             ['--tw-ring-color' as string]: 'var(--accent-ring)',
           }}
         >
-          {/* Engine Selector */}
-          <div ref={engineMenuRef} className="relative pl-1.5">
+          {/* Engine / Video Site Selector */}
+          <div ref={engineMenuRef} className="relative pl-1.5 shrink-0">
             <button
               type="button"
               onClick={() => setEngineMenuOpen((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[12px] font-semibold hover:bg-black/[0.045] transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[12px] font-semibold hover:bg-black/[0.045] transition-colors cursor-pointer shrink-0 whitespace-nowrap"
               style={{ color: 'var(--text-secondary)' }}
-              title="切换网页搜索引擎"
+              title="切换视频网站或网页搜索引擎"
             >
-              <span
-                className="w-2 h-2 rounded-full shrink-0"
-                style={{ backgroundColor: activeEngine.accent }}
-              />
+              {activeEngine.group === 'video' ? (
+                <Play
+                  className="w-3 h-3 shrink-0 fill-current"
+                  style={{ color: activeEngine.accent }}
+                />
+              ) : (
+                <span
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ backgroundColor: activeEngine.accent }}
+                />
+              )}
               <span className="hidden sm:inline">{activeEngine.shortLabel}</span>
               <ChevronDown className="w-3 h-3 opacity-60" />
             </button>
 
             {engineMenuOpen && (
-              <div className="lumina-popover absolute left-0 top-[calc(100%+8px)] w-40 rounded-2xl p-1.5 z-50 animate-lumina-fade">
-                {SEARCH_ENGINES.map((eng) => (
-                  <button
-                    key={eng.id}
-                    type="button"
-                    onClick={() => {
-                      setSearchEngine(eng.id);
-                      setEngineMenuOpen(false);
-                    }}
-                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[12.5px] font-medium transition-colors cursor-pointer ${
-                      eng.id === activeEngine.id ? 'bg-indigo-50/80 text-indigo-700' : 'hover:bg-black/[0.04]'
-                    }`}
-                    style={
-                      eng.id === activeEngine.id ? undefined : { color: 'var(--text-primary)' }
-                    }
+              <div className="lumina-popover absolute left-0 top-[calc(100%+8px)] w-64 rounded-2xl p-2 z-50 animate-lumina-fade space-y-2">
+                <div>
+                  <div
+                    className="flex items-center gap-1.5 px-2 py-1 text-[11px] font-bold uppercase tracking-wider"
+                    style={{ color: 'var(--text-muted)' }}
                   >
-                    <span
-                      className="w-2 h-2 rounded-full"
-                      style={{ backgroundColor: eng.accent }}
-                    />
-                    <span>{eng.name}</span>
-                  </button>
-                ))}
+                    <Play className="w-3 h-3" />
+                    <span>视频网站</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1 mt-1">
+                    {videoEngines.map((eng) => {
+                      const active = eng.id === activeEngine.id;
+                      return (
+                        <button
+                          key={eng.id}
+                          type="button"
+                          onClick={() => {
+                            setSearchEngine(eng.id);
+                            setEngineMenuOpen(false);
+                          }}
+                          className={`flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-xl text-[12.5px] font-medium transition-colors cursor-pointer ${
+                            active ? 'bg-indigo-50/90 text-indigo-700' : 'hover:bg-black/[0.04]'
+                          }`}
+                          style={active ? undefined : { color: 'var(--text-primary)' }}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: eng.accent }}
+                            />
+                            <span className="truncate">{eng.name}</span>
+                          </span>
+                          {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="border-t pt-2" style={{ borderColor: 'var(--border-subtle)' }}>
+                  <div
+                    className="flex items-center gap-1.5 px-2 py-1 text-[11px] font-bold uppercase tracking-wider"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    <Globe className="w-3 h-3" />
+                    <span>搜索引擎</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1 mt-1">
+                    {webEngines.map((eng) => {
+                      const active = eng.id === activeEngine.id;
+                      return (
+                        <button
+                          key={eng.id}
+                          type="button"
+                          onClick={() => {
+                            setSearchEngine(eng.id);
+                            setEngineMenuOpen(false);
+                          }}
+                          className={`flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-xl text-[12.5px] font-medium transition-colors cursor-pointer ${
+                            active ? 'bg-indigo-50/90 text-indigo-700' : 'hover:bg-black/[0.04]'
+                          }`}
+                          style={active ? undefined : { color: 'var(--text-primary)' }}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: eng.accent }}
+                            />
+                            <span className="truncate">{eng.name}</span>
+                          </span>
+                          {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             )}
           </div>
@@ -190,7 +254,11 @@ export function TopBar({
             type="text"
             value={inlineSearch}
             onChange={(e) => setInlineSearch(e.target.value)}
-            placeholder="搜索收藏夹、拼音或网页..."
+            placeholder={
+              activeEngine.group === 'video'
+                ? `搜索收藏夹，或回车去 ${activeEngine.shortLabel} 搜视频...`
+                : `搜索收藏夹，或回车用 ${activeEngine.shortLabel} 搜网页...`
+            }
             className="w-full min-w-0 bg-transparent px-2 py-2 text-[13.5px] outline-none placeholder:text-slate-400"
             style={{ color: 'var(--text-primary)' }}
           />
