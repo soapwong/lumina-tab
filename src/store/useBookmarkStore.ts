@@ -26,6 +26,9 @@ interface BookmarkState {
   inlineSearch: string;
   commandPaletteOpen: boolean;
   settingsOpen: boolean;
+  healthModalOpen: boolean;
+  batchMode: boolean;
+  selectedBookmarkIds: string[];
   dragPayload: DragPayload | null;
   toast: ToastNotice | null;
 
@@ -36,6 +39,10 @@ interface BookmarkState {
   setInlineSearch: (query: string) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
+  setHealthModalOpen: (open: boolean) => void;
+  toggleBatchMode: (force?: boolean) => void;
+  toggleSelectBookmark: (id: string) => void;
+  clearSelectedBookmarks: () => void;
   setDragPayload: (payload: DragPayload | null) => void;
   showToast: (message: string, tone?: ToastNotice['tone']) => void;
   clearToast: () => void;
@@ -45,6 +52,8 @@ interface BookmarkState {
   editNode: (id: string, changes: { title?: string; url?: string; newParentId?: string; oldParentId?: string }) => Promise<void>;
   moveNode: (id: string, destination: { parentId: string; index?: number }, toastLabel?: string) => Promise<void>;
   deleteNode: (id: string, isFolder: boolean, title: string) => Promise<void>;
+  batchMoveBookmarks: (ids: string[], parentId: string, targetLabel: string) => Promise<void>;
+  batchDeleteBookmarks: (ids: string[]) => Promise<void>;
   resetDemoBookmarks: () => Promise<void>;
 }
 
@@ -59,6 +68,9 @@ export const useBookmarkStore = create<BookmarkState>((set, get) => ({
   inlineSearch: '',
   commandPaletteOpen: false,
   settingsOpen: false,
+  healthModalOpen: false,
+  batchMode: false,
+  selectedBookmarkIds: [],
   dragPayload: null,
   toast: null,
 
@@ -86,6 +98,22 @@ export const useBookmarkStore = create<BookmarkState>((set, get) => ({
   setInlineSearch: (inlineSearch) => set({ inlineSearch }),
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  setHealthModalOpen: (healthModalOpen) => set({ healthModalOpen }),
+  toggleBatchMode: (force) =>
+    set((state) => {
+      const next = typeof force === 'boolean' ? force : !state.batchMode;
+      return { batchMode: next, selectedBookmarkIds: next ? state.selectedBookmarkIds : [] };
+    }),
+  toggleSelectBookmark: (id) =>
+    set((state) => {
+      const exists = state.selectedBookmarkIds.includes(id);
+      return {
+        selectedBookmarkIds: exists
+          ? state.selectedBookmarkIds.filter((item) => item !== id)
+          : [...state.selectedBookmarkIds, id],
+      };
+    }),
+  clearSelectedBookmarks: () => set({ selectedBookmarkIds: [] }),
   setDragPayload: (dragPayload) => set({ dragPayload }),
 
   showToast: (message, tone = 'info') => {
@@ -136,6 +164,24 @@ export const useBookmarkStore = create<BookmarkState>((set, get) => ({
     await removeBookmarkNode(id, isFolder);
     await get().loadTree();
     get().showToast(`已删除${isFolder ? '分类' : '书签'}「${title}」`, 'danger');
+  },
+
+  batchMoveBookmarks: async (ids, parentId, targetLabel) => {
+    for (const id of ids) {
+      await moveBookmarkNode(id, { parentId });
+    }
+    await get().loadTree();
+    set({ selectedBookmarkIds: [], batchMode: false });
+    get().showToast(`已将 ${ids.length} 个书签移入「${targetLabel}」`, 'success');
+  },
+
+  batchDeleteBookmarks: async (ids) => {
+    for (const id of ids) {
+      await removeBookmarkNode(id, false);
+    }
+    await get().loadTree();
+    set({ selectedBookmarkIds: [], batchMode: false });
+    get().showToast(`已批量删除 ${ids.length} 个书签`, 'danger');
   },
 
   resetDemoBookmarks: async () => {

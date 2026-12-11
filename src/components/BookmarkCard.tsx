@@ -1,5 +1,5 @@
 import { useState, type DragEvent, type MouseEvent } from 'react';
-import { MoreHorizontal, Star } from 'lucide-react';
+import { Check, MoreHorizontal, Star } from 'lucide-react';
 import type { BookmarkItem } from '../types/bookmark';
 import type { CardDensity } from '../types/settings';
 import { useBookmarkStore } from '../store/useBookmarkStore';
@@ -26,12 +26,27 @@ export function BookmarkCard({
   const dragPayload = useBookmarkStore((s) => s.dragPayload);
   const setDragPayload = useBookmarkStore((s) => s.setDragPayload);
   const moveNode = useBookmarkStore((s) => s.moveNode);
+  const batchMode = useBookmarkStore((s) => s.batchMode);
+  const selectedBookmarkIds = useBookmarkStore((s) => s.selectedBookmarkIds);
+  const toggleSelectBookmark = useBookmarkStore((s) => s.toggleSelectBookmark);
   const starredIds = useSettingsStore((s) => s.settings.starredBookmarkIds);
   const toggleStarBookmark = useSettingsStore((s) => s.toggleStarBookmark);
+  const recordBookmarkVisit = useSettingsStore((s) => s.recordBookmarkVisit);
 
   const [dropSide, setDropSide] = useState<'before' | 'after' | null>(null);
   const isStarred = starredIds.includes(bookmark.id);
+  const isSelected = batchMode && selectedBookmarkIds.includes(bookmark.id);
   const isBeingDragged = dragPayload?.kind === 'bookmark' && dragPayload.id === bookmark.id;
+
+  const handleCardClick = (e: MouseEvent<HTMLAnchorElement>) => {
+    if (batchMode) {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleSelectBookmark(bookmark.id);
+      return;
+    }
+    recordBookmarkVisit(bookmark.id);
+  };
 
   const handleDragStart = (e: DragEvent<HTMLAnchorElement>) => {
     e.stopPropagation();
@@ -101,7 +116,8 @@ export function BookmarkCard({
         href={bookmark.url}
         target={openInNewTab ? '_blank' : '_self'}
         rel={openInNewTab ? 'noopener noreferrer' : undefined}
-        draggable
+        draggable={!batchMode}
+        onClick={handleCardClick}
         onDragStart={handleDragStart}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
@@ -152,7 +168,8 @@ export function BookmarkCard({
       href={bookmark.url}
       target={openInNewTab ? '_blank' : '_self'}
       rel={openInNewTab ? 'noopener noreferrer' : undefined}
-      draggable
+      draggable={!batchMode}
+      onClick={handleCardClick}
       onDragStart={handleDragStart}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -162,7 +179,7 @@ export function BookmarkCard({
       title={`${bookmark.title}\n${bookmark.url}`}
       className={`lumina-card group relative flex items-center min-w-0 no-underline cursor-pointer ${paddingClass} ${
         isBeingDragged ? 'opacity-40 scale-[0.97]' : ''
-      }`}
+      } ${isSelected ? 'ring-2 ring-indigo-500 bg-indigo-50/60' : ''}`}
     >
       {/* Insertion Indicator Bar */}
       {dropSide === 'before' && (
@@ -208,41 +225,55 @@ export function BookmarkCard({
         )}
       </div>
 
-      {/* Subtle hover micro-actions (Star + More Menu) */}
-      <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-150 bg-white/92 backdrop-blur-sm rounded-lg px-0.5 py-0.5 shadow-sm border border-black/[0.06]">
-        <button
-          type="button"
-          onClick={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            toggleStarBookmark(bookmark.id);
-          }}
-          title={isStarred ? '取消星标置顶' : '加入星标常用'}
-          className="p-1 rounded-md hover:bg-amber-50 transition-colors cursor-pointer"
+      {batchMode ? (
+        <span
+          className={`w-4 h-4 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+            isSelected
+              ? 'bg-indigo-600 border-indigo-600 text-white'
+              : 'border-slate-300 bg-white/80'
+          }`}
         >
-          <Star
-            className={`w-3.5 h-3.5 ${
-              isStarred ? 'fill-amber-400 text-amber-400' : 'text-slate-400 hover:text-amber-500'
-            }`}
-          />
-        </button>
-        <button
-          type="button"
-          onClick={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            onOpenMenuButton(e, bookmark);
-          }}
-          title="更多操作（编辑 / 删除）"
-          className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
-        >
-          <MoreHorizontal className="w-3.5 h-3.5" />
-        </button>
-      </div>
+          {isSelected && <Check className="w-3 h-3" />}
+        </span>
+      ) : (
+        <>
+          {/* Subtle hover micro-actions (Star + More Menu) */}
+          <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-150 bg-white/92 backdrop-blur-sm rounded-lg px-0.5 py-0.5 shadow-sm border border-black/[0.06]">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                toggleStarBookmark(bookmark.id);
+              }}
+              title={isStarred ? '取消星标置顶' : '加入星标常用'}
+              className="p-1 rounded-md hover:bg-amber-50 transition-colors cursor-pointer"
+            >
+              <Star
+                className={`w-3.5 h-3.5 ${
+                  isStarred ? 'fill-amber-400 text-amber-400' : 'text-slate-400 hover:text-amber-500'
+                }`}
+              />
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onOpenMenuButton(e, bookmark);
+              }}
+              title="更多操作（编辑 / 删除）"
+              className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+            >
+              <MoreHorizontal className="w-3.5 h-3.5" />
+            </button>
+          </div>
 
-      {/* Persistent tiny amber indicator when starred (hidden on hover since full controls appear) */}
-      {isStarred && (
-        <Star className="w-3 h-3 shrink-0 fill-amber-400 text-amber-400 group-hover:opacity-0 transition-opacity" />
+          {/* Persistent tiny amber indicator when starred (hidden on hover since full controls appear) */}
+          {isStarred && (
+            <Star className="w-3 h-3 shrink-0 fill-amber-400 text-amber-400 group-hover:opacity-0 transition-opacity" />
+          )}
+        </>
       )}
     </a>
   );

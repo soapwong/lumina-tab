@@ -1,5 +1,5 @@
 import { useState, type DragEvent, type MouseEvent } from 'react';
-import { Pin, Plus, Star } from 'lucide-react';
+import { Flame, Pin, Plus, Star } from 'lucide-react';
 import type { BookmarkItem } from '../types/bookmark';
 import { useBookmarkStore } from '../store/useBookmarkStore';
 import { BookmarkCard } from './BookmarkCard';
@@ -7,8 +7,10 @@ import { BookmarkCard } from './BookmarkCard';
 interface QuickAccessBarProps {
   quickBookmarks: BookmarkItem[];
   starredBookmarks: BookmarkItem[];
+  frequentBookmarks: Array<{ item: BookmarkItem; count: number }>;
   showQuickAccess: boolean;
   showStarred: boolean;
+  showFrequent: boolean;
   primaryRootId: string;
   openInNewTab: boolean;
   onBookmarkContextMenu: (e: MouseEvent, bookmark: BookmarkItem) => void;
@@ -18,8 +20,10 @@ interface QuickAccessBarProps {
 export function QuickAccessBar({
   quickBookmarks,
   starredBookmarks,
+  frequentBookmarks,
   showQuickAccess,
   showStarred,
+  showFrequent,
   primaryRootId,
   openInNewTab,
   onBookmarkContextMenu,
@@ -32,8 +36,9 @@ export function QuickAccessBar({
 
   const hasQuick = showQuickAccess && quickBookmarks.length > 0;
   const hasStarred = showStarred && starredBookmarks.length > 0;
+  const hasFrequent = showFrequent && frequentBookmarks.length > 0;
 
-  if (!hasQuick && !hasStarred) return null;
+  if (!hasQuick && !hasStarred && !hasFrequent) return null;
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
     if (!dragPayload || dragPayload.kind !== 'bookmark') return;
@@ -82,6 +87,41 @@ export function QuickAccessBar({
               <BookmarkCard
                 key={`star_${bm.id}`}
                 bookmark={bm}
+                density="compact"
+                openInNewTab={openInNewTab}
+                onContextMenu={onBookmarkContextMenu}
+                onOpenMenuButton={onBookmarkContextMenu}
+                compactPill
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {hasFrequent && (
+        <div className="lumina-section rounded-[20px] px-5 py-3.5">
+          <div className="flex items-center gap-2 mb-2.5 select-none">
+            <span className="w-6 h-6 rounded-lg bg-rose-50 border border-rose-200/70 flex items-center justify-center">
+              <Flame className="w-3.5 h-3.5 text-rose-500" />
+            </span>
+            <span className="text-[13.5px] font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+              高频常逛
+            </span>
+            <span
+              className="text-[11px] font-medium px-1.5 py-0.5 rounded-full"
+              style={{
+                backgroundColor: 'var(--surface-pill)',
+                color: 'var(--text-muted)',
+              }}
+            >
+              本地点击统计 · {frequentBookmarks.length}
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {frequentBookmarks.map(({ item }) => (
+              <BookmarkCard
+                key={`freq_${item.id}`}
+                bookmark={item}
                 density="compact"
                 openInNewTab={openInNewTab}
                 onContextMenu={onBookmarkContextMenu}

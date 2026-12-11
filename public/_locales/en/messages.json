@@ -1,0 +1,14 @@
+{
+  "appName": {
+    "message": "Lumina Tab · Bookmark Navigation Dashboard"
+  },
+  "appShortName": {
+    "message": "Lumina Tab"
+  },
+  "appDesc": {
+    "message": "An elegant New Tab bookmark navigation dashboard for Chrome and Edge with hierarchical tiled/tabbed category views, video & web multi-search, drag-and-drop, and fast pinyin search."
+  },
+  "actionTitle": {
+    "message": "Open Lumina Tab"
+  }
+}

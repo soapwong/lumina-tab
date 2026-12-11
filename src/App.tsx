@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState, type MouseEvent } from 'reac
 import {
   ArrowLeft,
   ArrowUpRight,
+  CheckSquare,
+  FolderInput,
   FolderPlus,
   Globe,
   Move,
@@ -9,14 +11,17 @@ import {
   Plus,
   SearchX,
   Star,
+  Trash2,
+  X,
 } from 'lucide-react';
 import { normalizeBookmarkTree } from './services/bookmarkService';
 import { buildSearchIndex, searchIndexedBookmarks } from './services/searchService';
 import { useBookmarkStore } from './store/useBookmarkStore';
 import { useSettingsStore } from './store/useSettingsStore';
 import type { BookmarkItem, CategoryNode, SubGroupNode } from './types/bookmark';
-import { getSearchEngineConfig } from './types/settings';
+import { getAllSearchSources, getSearchEngineConfig } from './types/settings';
 import { BookmarkCard } from './components/BookmarkCard';
+import { BookmarkHealthModal } from './components/BookmarkHealthModal';
 import { BookmarkModal, type ModalState } from './components/BookmarkModal';
 import { CategorySection } from './components/CategorySection';
 import { CommandPalette } from './components/CommandPalette';
@@ -30,6 +35,8 @@ export default function App() {
   const settings = useSettingsStore((s) => s.settings);
   const initSettings = useSettingsStore((s) => s.initSettings);
   const toggleStarBookmark = useSettingsStore((s) => s.toggleStarBookmark);
+  const starBookmarksBatch = useSettingsStore((s) => s.starBookmarksBatch);
+  const recordSearchHistory = useSettingsStore((s) => s.recordSearchHistory);
   const hideFolder = useSettingsStore((s) => s.hideFolder);
   const expandCategoryIfCollapsed = useSettingsStore((s) => s.toggleCollapseCategory);
 
@@ -43,6 +50,10 @@ export default function App() {
   const inlineSearch = useBookmarkStore((s) => s.inlineSearch);
   const setInlineSearch = useBookmarkStore((s) => s.setInlineSearch);
   const setCommandPaletteOpen = useBookmarkStore((s) => s.setCommandPaletteOpen);
+  const batchMode = useBookmarkStore((s) => s.batchMode);
+  const selectedBookmarkIds = useBookmarkStore((s) => s.selectedBookmarkIds);
+  const toggleBatchMode = useBookmarkStore((s) => s.toggleBatchMode);
+  const clearSelectedBookmarks = useBookmarkStore((s) => s.clearSelectedBookmarks);
   const dragPayload = useBookmarkStore((s) => s.dragPayload);
   const toast = useBookmarkStore((s) => s.toast);
   const showToast = useBookmarkStore((s) => s.showToast);
@@ -51,9 +62,12 @@ export default function App() {
   const addFolder = useBookmarkStore((s) => s.addFolder);
   const editNode = useBookmarkStore((s) => s.editNode);
   const deleteNode = useBookmarkStore((s) => s.deleteNode);
+  const batchMoveBookmarks = useBookmarkStore((s) => s.batchMoveBookmarks);
+  const batchDeleteBookmarks = useBookmarkStore((s) => s.batchDeleteBookmarks);
 
   const [contextMenu, setContextMenu] = useState<ContextMenuTarget | null>(null);
   const [modal, setModal] = useState<ModalState | null>(null);
+  const [batchTargetFolderId, setBatchTargetFolderId] = useState('');
 
   // Initialize settings & bookmark live sync
   useEffect(() => {
@@ -105,7 +119,28 @@ export default function App() {
       .filter((b): b is BookmarkItem => Boolean(b));
   }, [data.allBookmarks, settings.starredBookmarkIds]);
 
+  const frequentBookmarks = useMemo(() => {
+    const entries = Object.entries(settings.bookmarkVisits);
+    if (entries.length === 0) return [];
+    const byId = new Map(data.allBookmarks.map((b) => [b.id, b]));
+    return entries
+      .map(([id, stat]) => {
+        const item = byId.get(id);
+        return item ? { item, count: stat.count, lastAt: stat.lastAt } : null;
+      })
+      .filter((x): x is { item: BookmarkItem; count: number; lastAt: number } => Boolean(x))
+      .sort((a, b) => b.count - a.count || b.lastAt - a.lastAt)
+      .slice(0, 8)
+      .map(({ item, count }) => ({ item, count }));
+  }, [data.allBookmarks, settings.bookmarkVisits]);
+
   const primaryRootId = data.roots[0]?.id ?? '1';
+
+  useEffect(() => {
+    if (!batchTargetFolderId && data.folderOptions.length > 0) {
+      setBatchTargetFolderId(data.folderOptions[0].id);
+    }
+  }, [batchTargetFolderId, data.folderOptions]);
 
   // Ensure focused category still exists
   useEffect(() => {
@@ -204,7 +239,11 @@ export default function App() {
     return data.categories.filter((c) => c.id === focusedCategoryId);
   }, [data.categories, focusedCategoryId]);
 
-  const activeEngine = getSearchEngineConfig(settings.searchEngine);
+  const allSearchSources = useMemo(
+    () => getAllSearchSources(settings.customSearchSources),
+    [settings.customSearchSources]
+  );
+  const activeEngine = getSearchEngineConfig(settings.searchEngine, settings.customSearchSources);
 
   const isSearching = inlineSearch.trim().length > 0;
 
@@ -377,6 +416,7 @@ export default function App() {
                   href={activeEngine.urlTemplate.replace('{q}', encodeURIComponent(inlineSearch.trim()))}
                   target={settings.openInNewTab ? '_blank' : '_self'}
                   rel={settings.openInNewTab ? 'noopener noreferrer' : undefined}
+                  onClick={() => recordSearchHistory(inlineSearch.trim())}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12.5px] font-semibold border hover:bg-black/[0.03] transition-colors no-underline"
                   style={{
                     backgroundColor: 'var(--surface-card)',
@@ -396,6 +436,36 @@ export default function App() {
                   </span>
                   <ArrowUpRight className="w-3.5 h-3.5 opacity-60" />
                 </a>
+              </div>
+
+              {/* Multi-platform 1-click search strip */}
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <span className="text-[11.5px] font-medium mr-0.5" style={{ color: 'var(--text-muted)' }}>
+                  一键联搜：
+                </span>
+                {allSearchSources
+                  .filter((s) => s.id !== activeEngine.id)
+                  .map((src) => (
+                    <a
+                      key={src.id}
+                      href={src.urlTemplate.replace('{q}', encodeURIComponent(inlineSearch.trim()))}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => recordSearchHistory(inlineSearch.trim())}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-[12px] font-medium hover:bg-white transition-colors no-underline"
+                      style={{
+                        backgroundColor: 'var(--surface-subtle)',
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      <span
+                        className="w-1.5 h-1.5 rounded-full"
+                        style={{ backgroundColor: src.accent }}
+                      />
+                      <span>{src.shortLabel}</span>
+                    </a>
+                  ))}
               </div>
 
               {inlineSearchResults.length > 0 ? (
@@ -484,13 +554,15 @@ export default function App() {
                 </section>
               ) : (
                 <>
-                  {/* Quick Access + Starred Strips (only in Overview mode) */}
+                  {/* Quick Access + Starred + Frequent Strips (only in Overview mode) */}
                   {focusedCategoryId === null && (
                     <QuickAccessBar
                       quickBookmarks={data.quickAccess}
                       starredBookmarks={starredBookmarks}
+                      frequentBookmarks={frequentBookmarks}
                       showQuickAccess={settings.showQuickAccess}
                       showStarred={settings.showStarredSection}
+                      showFrequent={settings.showFrequentSection}
                       primaryRootId={primaryRootId}
                       openInNewTab={settings.openInNewTab}
                       onBookmarkContextMenu={handleBookmarkContextMenu}
@@ -642,12 +714,93 @@ export default function App() {
       {/* Command Palette (Ctrl+K) */}
       <CommandPalette searchIndex={searchIndex} allBookmarks={data.allBookmarks} />
 
+      {/* Bookmark Health & Duplicate Checker Modal */}
+      <BookmarkHealthModal allBookmarks={data.allBookmarks} />
+
       {/* Right Settings Drawer */}
       <SettingsDrawer
         roots={data.roots}
         hiddenFolderMap={data.hiddenFolderMap}
         isExtensionEnv={data.isExtensionEnv}
       />
+
+      {/* Floating Batch Organize Action Bar */}
+      {batchMode && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 lumina-popover px-4 py-2.5 rounded-2xl flex flex-wrap items-center gap-2.5 animate-lumina-fade max-w-[95vw]">
+          <span className="inline-flex items-center gap-1.5 text-[13px] font-bold" style={{ color: 'var(--accent)' }}>
+            <CheckSquare className="w-4 h-4" />
+            已选 {selectedBookmarkIds.length} 项
+          </span>
+
+          {selectedBookmarkIds.length > 0 && (
+            <>
+              <span className="w-px h-4 bg-slate-200" />
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={batchTargetFolderId}
+                  onChange={(e) => setBatchTargetFolderId(e.target.value)}
+                  className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-[12px] max-w-[180px] outline-none"
+                >
+                  {data.folderOptions.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.pathLabel}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = data.folderOptions.find((f) => f.id === batchTargetFolderId);
+                    if (!target) return;
+                    void batchMoveBookmarks(selectedBookmarkIds, target.id, target.title);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-indigo-600 text-white text-[12px] font-semibold hover:bg-indigo-700 cursor-pointer"
+                >
+                  <FolderInput className="w-3.5 h-3.5" />
+                  移动
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  starBookmarksBatch(selectedBookmarkIds);
+                  clearSelectedBookmarks();
+                  toggleBatchMode(false);
+                  showToast('已批量加入星标常用', 'success');
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-50 text-amber-700 border border-amber-200/80 text-[12px] font-semibold hover:bg-amber-100 cursor-pointer"
+              >
+                <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
+                星标
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.confirm(`确定要批量删除选中的 ${selectedBookmarkIds.length} 个书签吗？此操作会同步从浏览器收藏夹删除。`)) {
+                    void batchDeleteBookmarks(selectedBookmarkIds);
+                  }
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-50 text-rose-600 border border-rose-200/80 text-[12px] font-semibold hover:bg-rose-100 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                删除
+              </button>
+            </>
+          )}
+
+          <button
+            type="button"
+            onClick={() => toggleBatchMode(false)}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl hover:bg-black/[0.05] text-[12px] font-medium cursor-pointer"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <X className="w-3.5 h-3.5" />
+            退出
+          </button>
+        </div>
+      )}
 
       {/* Subtle Floating Drag Helper */}
       {dragPayload && (

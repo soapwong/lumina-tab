@@ -1,0 +1,14 @@
+{
+  "appName": {
+    "message": "Lumina Tab · 收藏夹导航首页"
+  },
+  "appShortName": {
+    "message": "Lumina Tab"
+  },
+  "appDesc": {
+    "message": "支持 Chrome 与 Edge 的高颜值收藏夹标签页导航首页，按大类与小类全景平铺或标签切换，支持视频网站一键联搜、拖拽批量整理与拼音极速搜索。"
+  },
+  "actionTitle": {
+    "message": "打开 Lumina 收藏夹导航"
+  }
+}

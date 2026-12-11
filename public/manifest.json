@@ -1,9 +1,10 @@
 {
   "manifest_version": 3,
-  "name": "Lumina Tab · 收藏夹导航首页",
-  "short_name": "Lumina Tab",
-  "version": "1.0.0",
-  "description": "支持 Chrome 与 Edge 的高颜值收藏夹标签页导航首页，按大类与小类分级平铺或标签切换，支持拖拽整理与拼音极速搜索。",
+  "default_locale": "zh_CN",
+  "name": "__MSG_appName__",
+  "short_name": "__MSG_appShortName__",
+  "version": "1.1.0",
+  "description": "__MSG_appDesc__",
   "homepage_url": "https://github.com/soapwong/lumina-tab",
   "permissions": [
     "bookmarks",
@@ -14,7 +15,7 @@
     "newtab": "index.html"
   },
   "action": {
-    "default_title": "打开 Lumina 收藏夹导航",
+    "default_title": "__MSG_actionTitle__",
     "default_icon": {
       "16": "icons/icon16.png",
       "32": "icons/icon32.png",

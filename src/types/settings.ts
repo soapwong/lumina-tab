@@ -14,9 +14,24 @@ export type SearchEngineId =
   | 'bing'
   | 'google'
   | 'baidu'
-  | 'duckduckgo';
+  | 'duckduckgo'
+  | (string & {});
 
 export type SearchSourceGroup = 'video' | 'web';
+
+export interface CustomSearchSource {
+  id: string;
+  name: string;
+  shortLabel: string;
+  group: SearchSourceGroup;
+  urlTemplate: string;
+  accent: string;
+}
+
+export interface BookmarkVisitStat {
+  count: number;
+  lastAt: number;
+}
 
 export type AccentColorKey =
   | 'indigo'
@@ -40,9 +55,14 @@ export interface UserSettings {
   density: CardDensity;
   openInNewTab: boolean;
   searchEngine: SearchEngineId;
+  customSearchSources: CustomSearchSource[];
+  searchHistory: string[];
+  enableSearchHistory: boolean;
   sidebarCollapsed: boolean;
   showQuickAccess: boolean;
   showStarredSection: boolean;
+  showFrequentSection: boolean;
+  bookmarkVisits: Record<string, BookmarkVisitStat>;
   hiddenRootIds: string[];
   hiddenFolderIds: string[];
   collapsedCategoryIds: string[];
@@ -61,9 +81,14 @@ export const DEFAULT_SETTINGS: UserSettings = {
   density: 'comfortable',
   openInNewTab: false,
   searchEngine: 'bilibili',
+  customSearchSources: [],
+  searchHistory: [],
+  enableSearchHistory: true,
   sidebarCollapsed: false,
   showQuickAccess: true,
   showStarredSection: true,
+  showFrequentSection: true,
+  bookmarkVisits: {},
   hiddenRootIds: [],
   hiddenFolderIds: [],
   collapsedCategoryIds: [],
@@ -169,8 +194,18 @@ export const SEARCH_ENGINES: SearchEngineConfig[] = [
   },
 ];
 
-export function getSearchEngineConfig(id: SearchEngineId): SearchEngineConfig {
-  return SEARCH_ENGINES.find((e) => e.id === id) ?? SEARCH_ENGINES[0];
+export function getAllSearchSources(
+  customSources: CustomSearchSource[] = []
+): SearchEngineConfig[] {
+  return [...SEARCH_ENGINES, ...customSources];
+}
+
+export function getSearchEngineConfig(
+  id: SearchEngineId,
+  customSources: CustomSearchSource[] = []
+): SearchEngineConfig {
+  const all = getAllSearchSources(customSources);
+  return all.find((e) => e.id === id) ?? SEARCH_ENGINES[0];
 }
 
 export const ACCENT_PALETTE: Record<

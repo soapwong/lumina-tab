@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, CornerDownLeft, Globe, Play, Search, X } from 'lucide-react';
 import type { BookmarkItem } from '../types/bookmark';
-import { getSearchEngineConfig } from '../types/settings';
+import { getAllSearchSources, getSearchEngineConfig } from '../types/settings';
 import { searchIndexedBookmarks, type IndexedBookmark } from '../services/searchService';
 import { useBookmarkStore } from '../store/useBookmarkStore';
 import { useSettingsStore } from '../store/useSettingsStore';
@@ -16,12 +16,18 @@ export function CommandPalette({ searchIndex, allBookmarks }: CommandPaletteProp
   const open = useBookmarkStore((s) => s.commandPaletteOpen);
   const setOpen = useBookmarkStore((s) => s.setCommandPaletteOpen);
   const settings = useSettingsStore((s) => s.settings);
+  const recordSearchHistory = useSettingsStore((s) => s.recordSearchHistory);
+  const recordBookmarkVisit = useSettingsStore((s) => s.recordBookmarkVisit);
 
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const activeEngine = getSearchEngineConfig(settings.searchEngine);
+  const allSources = useMemo(
+    () => getAllSearchSources(settings.customSearchSources),
+    [settings.customSearchSources]
+  );
+  const activeEngine = getSearchEngineConfig(settings.searchEngine, settings.customSearchSources);
 
   const results = useMemo(() => {
     if (!query.trim()) {
@@ -79,8 +85,10 @@ export function CommandPalette({ searchIndex, allBookmarks }: CommandPaletteProp
     if (e.key === 'Enter') {
       e.preventDefault();
       if (selectedIndex < results.length) {
+        recordBookmarkVisit(results[selectedIndex].id);
         openUrl(results[selectedIndex].url, e.metaKey || e.ctrlKey);
       } else if (hasWebSearchOption) {
+        recordSearchHistory(query.trim());
         const searchUrl = activeEngine.urlTemplate.replace('{q}', encodeURIComponent(query.trim()));
         openUrl(searchUrl, e.metaKey || e.ctrlKey);
       }
@@ -146,7 +154,10 @@ export function CommandPalette({ searchIndex, allBookmarks }: CommandPaletteProp
                 key={bm.id}
                 type="button"
                 onMouseEnter={() => setSelectedIndex(idx)}
-                onClick={(e) => openUrl(bm.url, e.metaKey || e.ctrlKey)}
+                onClick={(e) => {
+                  recordBookmarkVisit(bm.id);
+                  openUrl(bm.url, e.metaKey || e.ctrlKey);
+                }}
                 className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl text-left transition-colors cursor-pointer ${
                   active ? 'bg-indigo-50/90' : 'hover:bg-black/[0.03]'
                 }`}
@@ -182,43 +193,78 @@ export function CommandPalette({ searchIndex, allBookmarks }: CommandPaletteProp
           })}
 
           {hasWebSearchOption && (
-            <button
-              type="button"
-              onMouseEnter={() => setSelectedIndex(results.length)}
-              onClick={() => {
-                const searchUrl = activeEngine.urlTemplate.replace(
-                  '{q}',
-                  encodeURIComponent(query.trim())
-                );
-                openUrl(searchUrl);
-              }}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl text-left transition-colors cursor-pointer ${
-                selectedIndex === results.length ? 'bg-indigo-50/90' : 'hover:bg-black/[0.03]'
-              }`}
-            >
-              <span
-                className="w-6 h-6 rounded-lg border flex items-center justify-center shrink-0"
-                style={{
-                  backgroundColor: 'var(--surface-subtle)',
-                  borderColor: 'var(--border-subtle)',
-                  color: activeEngine.accent,
+            <div className="space-y-1.5 pt-1">
+              <button
+                type="button"
+                onMouseEnter={() => setSelectedIndex(results.length)}
+                onClick={() => {
+                  recordSearchHistory(query.trim());
+                  const searchUrl = activeEngine.urlTemplate.replace(
+                    '{q}',
+                    encodeURIComponent(query.trim())
+                  );
+                  openUrl(searchUrl);
                 }}
+                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl text-left transition-colors cursor-pointer ${
+                  selectedIndex === results.length ? 'bg-indigo-50/90' : 'hover:bg-black/[0.03]'
+                }`}
               >
-                {activeEngine.group === 'video' ? (
-                  <Play className="w-3.5 h-3.5 fill-current" />
-                ) : (
-                  <Globe className="w-3.5 h-3.5" />
-                )}
-              </span>
-              <span className="flex-1 text-[13.5px] font-medium truncate" style={{ color: 'var(--text-primary)' }}>
-                {activeEngine.group === 'video' ? '去 ' : '使用 '}
-                <strong style={{ color: activeEngine.accent }}>{activeEngine.name}</strong>
-                {activeEngine.group === 'video'
-                  ? ` 搜视频「${query.trim()}」`
-                  : ` 搜索「${query.trim()}」`}
-              </span>
-              <ArrowUpRight className="w-4 h-4 text-slate-400 shrink-0" />
-            </button>
+                <span
+                  className="w-6 h-6 rounded-lg border flex items-center justify-center shrink-0"
+                  style={{
+                    backgroundColor: 'var(--surface-subtle)',
+                    borderColor: 'var(--border-subtle)',
+                    color: activeEngine.accent,
+                  }}
+                >
+                  {activeEngine.group === 'video' ? (
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                  ) : (
+                    <Globe className="w-3.5 h-3.5" />
+                  )}
+                </span>
+                <span className="flex-1 text-[13.5px] font-medium truncate" style={{ color: 'var(--text-primary)' }}>
+                  {activeEngine.group === 'video' ? '去 ' : '使用 '}
+                  <strong style={{ color: activeEngine.accent }}>{activeEngine.name}</strong>
+                  {activeEngine.group === 'video'
+                    ? ` 搜视频「${query.trim()}」`
+                    : ` 搜索「${query.trim()}」`}
+                </span>
+                <ArrowUpRight className="w-4 h-4 text-slate-400 shrink-0" />
+              </button>
+
+              {/* Multi-platform quick jump pills */}
+              <div className="flex flex-wrap items-center gap-1.5 px-3 pb-1">
+                <span className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
+                  一键联搜：
+                </span>
+                {allSources
+                  .filter((s) => s.id !== activeEngine.id)
+                  .slice(0, 7)
+                  .map((src) => (
+                    <button
+                      key={src.id}
+                      type="button"
+                      onClick={() => {
+                        recordSearchHistory(query.trim());
+                        const url = src.urlTemplate.replace('{q}', encodeURIComponent(query.trim()));
+                        openUrl(url, true);
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11.5px] font-medium hover:bg-black/[0.04] transition-colors cursor-pointer"
+                      style={{
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      <span
+                        className="w-1.5 h-1.5 rounded-full"
+                        style={{ backgroundColor: src.accent }}
+                      />
+                      <span>{src.shortLabel}</span>
+                    </button>
+                  ))}
+              </div>
+            </div>
           )}
 
           {results.length === 0 && !hasWebSearchOption && (

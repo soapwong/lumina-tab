@@ -1,17 +1,20 @@
-import { useRef, type ChangeEvent } from 'react';
+import { useRef, useState, type ChangeEvent } from 'react';
 import {
   Check,
+  Download,
   Eye,
   ImagePlus,
   LayoutGrid,
   PanelTop,
+  Plus,
   RotateCcw,
   Sparkles,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import type { RootContainer } from '../types/bookmark';
-import type { CardDensity, ThemeId } from '../types/settings';
+import type { CardDensity, SearchSourceGroup, ThemeId, UserSettings } from '../types/settings';
 import { useBookmarkStore } from '../store/useBookmarkStore';
 import { useSettingsStore } from '../store/useSettingsStore';
 
@@ -91,10 +94,85 @@ export function SettingsDrawer({
   const updateSettings = useSettingsStore((s) => s.updateSettings);
   const toggleHideRoot = useSettingsStore((s) => s.toggleHideRoot);
   const unhideFolder = useSettingsStore((s) => s.unhideFolder);
+  const addCustomSearchSource = useSettingsStore((s) => s.addCustomSearchSource);
+  const removeCustomSearchSource = useSettingsStore((s) => s.removeCustomSearchSource);
+  const clearBookmarkVisits = useSettingsStore((s) => s.clearBookmarkVisits);
+  const importSettingsData = useSettingsStore((s) => s.importSettingsData);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const configFileRef = useRef<HTMLInputElement>(null);
+  const [customName, setCustomName] = useState('');
+  const [customUrl, setCustomUrl] = useState('');
+  const [customGroup, setCustomGroup] = useState<SearchSourceGroup>('video');
 
   if (!open) return null;
+
+  const handleAddCustomSource = () => {
+    const name = customName.trim();
+    const url = customUrl.trim();
+    if (!name || !url) {
+      showToast('请填写搜索源名称与包含 {q} 的搜索网址', 'danger');
+      return;
+    }
+    const urlTemplate = url.includes('{q}') ? url : `${url}${url.includes('?') ? '&' : '?'}q={q}`;
+    const created = addCustomSearchSource({
+      name,
+      shortLabel: name.slice(0, 6),
+      group: customGroup,
+      urlTemplate,
+      accent: customGroup === 'video' ? '#e11d48' : '#4f46e5',
+    });
+    updateSettings({ searchEngine: created.id });
+    setCustomName('');
+    setCustomUrl('');
+    showToast(`已添加自定义搜索源「${name}」`, 'success');
+  };
+
+  const handleExportConfig = () => {
+    const exportPayload = {
+      app: 'lumina-tab',
+      version: '1.1.0',
+      exportedAt: new Date().toISOString(),
+      settings: {
+        ...settings,
+        // Avoid bloating export with huge base64 local wallpapers unless small
+        wallpaperDataUrl:
+          settings.wallpaperDataUrl && settings.wallpaperDataUrl.length < 300_000
+            ? settings.wallpaperDataUrl
+            : null,
+      },
+    };
+    const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `lumina-tab-config-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('已导出外观与搜索配置 JSON', 'success');
+  };
+
+  const handleImportConfig = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result)) as { settings?: Partial<UserSettings> };
+        const incoming = parsed.settings ?? (parsed as Partial<UserSettings>);
+        if (!incoming || typeof incoming !== 'object') {
+          showToast('配置文件格式无效', 'danger');
+          return;
+        }
+        importSettingsData(incoming);
+        showToast('已导入配置并立即生效', 'success');
+      } catch {
+        showToast('解析配置文件失败', 'danger');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
 
   const hiddenFolders = settings.hiddenFolderIds
     .map((id) => hiddenFolderMap[id])
@@ -409,6 +487,18 @@ export function SettingsDrawer({
                 checked: settings.showStarredSection,
                 onChange: (v: boolean) => updateSettings({ showStarredSection: v }),
               },
+              {
+                label: '显示顶部「高频常逛」区',
+                desc: '按本地点击次数自动汇总最常访问书签',
+                checked: settings.showFrequentSection,
+                onChange: (v: boolean) => updateSettings({ showFrequentSection: v }),
+              },
+              {
+                label: '记录最近搜索关键词',
+                desc: '点击空搜索框时显示近期搜索胶囊',
+                checked: settings.enableSearchHistory,
+                onChange: (v: boolean) => updateSettings({ enableSearchHistory: v }),
+              },
             ].map((item) => (
               <label
                 key={item.label}
@@ -432,7 +522,125 @@ export function SettingsDrawer({
             ))}
           </section>
 
-          {/* 5. Root Bookmark Containers */}
+          {/* 5. Custom Search Sources */}
+          <section className="space-y-2.5">
+            <h3 className="text-[12.5px] font-bold" style={{ color: 'var(--text-secondary)' }}>
+              自定义搜索源（视频站 / AI / 社区）
+            </h3>
+            <div className="p-3 rounded-2xl bg-white/80 border border-slate-200/75 space-y-2">
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={customName}
+                  onChange={(e) => setCustomName(e.target.value)}
+                  placeholder="名称（如 小红书 / GitHub）"
+                  className="flex-1 min-w-0 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-[12.5px] outline-none focus:border-indigo-400"
+                />
+                <select
+                  value={customGroup}
+                  onChange={(e) => setCustomGroup(e.target.value as SearchSourceGroup)}
+                  className="rounded-xl border border-slate-200 bg-white px-2 py-1.5 text-[12px] outline-none"
+                >
+                  <option value="video">视频网站</option>
+                  <option value="web">网页/其他</option>
+                </select>
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={customUrl}
+                  onChange={(e) => setCustomUrl(e.target.value)}
+                  placeholder="搜索地址，用 {q} 代替关键词"
+                  className="flex-1 min-w-0 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-[12px] outline-none focus:border-indigo-400"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddCustomSource}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-indigo-600 text-white text-[12px] font-semibold hover:bg-indigo-700 shrink-0 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  添加
+                </button>
+              </div>
+
+              {settings.customSearchSources.length > 0 && (
+                <div className="pt-1.5 space-y-1">
+                  {settings.customSearchSources.map((src) => (
+                    <div
+                      key={src.id}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200/60"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[12px] font-semibold truncate text-slate-700">
+                          {src.name}{' '}
+                          <span className="text-[10.5px] font-normal text-slate-400">
+                            ({src.group === 'video' ? '视频' : '网页'})
+                          </span>
+                        </div>
+                        <div className="text-[10.5px] text-slate-400 truncate">
+                          {src.urlTemplate}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => removeCustomSearchSource(src.id)}
+                        className="p-1 rounded-lg text-rose-500 hover:bg-rose-50 shrink-0 cursor-pointer"
+                        title="删除此自定义搜索源"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* 6. Config Backup & Sync */}
+          <section className="space-y-2">
+            <h3 className="text-[12.5px] font-bold" style={{ color: 'var(--text-secondary)' }}>
+              配置备份（Chrome / Edge 互通）
+            </h3>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={handleExportConfig}
+                className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border border-slate-200 bg-white/85 text-[12px] font-semibold text-slate-700 hover:bg-white cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-indigo-500" />
+                导出配置 JSON
+              </button>
+              <input
+                ref={configFileRef}
+                type="file"
+                accept="application/json,.json"
+                onChange={handleImportConfig}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => configFileRef.current?.click()}
+                className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border border-slate-200 bg-white/85 text-[12px] font-semibold text-slate-700 hover:bg-white cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5 text-sky-500" />
+                导入配置 JSON
+              </button>
+            </div>
+            {Object.keys(settings.bookmarkVisits).length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  clearBookmarkVisits();
+                  showToast('已重置本地高频点击统计', 'info');
+                }}
+                className="text-[11.5px] text-slate-400 hover:text-rose-500 transition-colors cursor-pointer"
+              >
+                清空本地「高频常逛」统计数据
+              </button>
+            )}
+          </section>
+
+          {/* 7. Root Bookmark Containers */}
           {roots.length > 0 && (
             <section className="space-y-2">
               <h3 className="text-[12.5px] font-bold" style={{ color: 'var(--text-secondary)' }}>

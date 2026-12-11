@@ -4,6 +4,7 @@ import {
   DEFAULT_SETTINGS,
   type AccentColorKey,
   type CardDensity,
+  type CustomSearchSource,
   type SearchEngineId,
   type SubCategoryViewMode,
   type ThemeId,
@@ -28,7 +29,16 @@ interface SettingsState {
   hideFolder: (folderId: string) => void;
   unhideFolder: (folderId: string) => void;
   toggleStarBookmark: (bookmarkId: string) => void;
+  starBookmarksBatch: (bookmarkIds: string[]) => void;
   setCategoryMeta: (categoryId: string, meta: { emoji?: string; accent?: AccentColorKey }) => void;
+  addCustomSearchSource: (source: Omit<CustomSearchSource, 'id'>) => CustomSearchSource;
+  removeCustomSearchSource: (id: string) => void;
+  recordSearchHistory: (query: string) => void;
+  removeSearchHistoryItem: (query: string) => void;
+  clearSearchHistory: () => void;
+  recordBookmarkVisit: (bookmarkId: string) => void;
+  clearBookmarkVisits: () => void;
+  importSettingsData: (raw: Partial<UserSettings>) => void;
   resetSettings: () => void;
 }
 
@@ -165,6 +175,14 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     persist(next);
   },
 
+  starBookmarksBatch: (bookmarkIds) => {
+    const cur = get().settings;
+    const merged = Array.from(new Set([...cur.starredBookmarkIds, ...bookmarkIds]));
+    const next = { ...cur, starredBookmarkIds: merged };
+    set({ settings: next });
+    persist(next);
+  },
+
   setCategoryMeta: (categoryId, meta) => {
     const cur = get().settings;
     const existing = cur.categoryMeta[categoryId] ?? {};
@@ -177,6 +195,94 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
           ...meta,
         },
       },
+    };
+    set({ settings: next });
+    persist(next);
+  },
+
+  addCustomSearchSource: (input) => {
+    const cur = get().settings;
+    const newSource: CustomSearchSource = {
+      ...input,
+      id: `custom_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+    };
+    const next: UserSettings = {
+      ...cur,
+      customSearchSources: [...cur.customSearchSources, newSource],
+    };
+    set({ settings: next });
+    persist(next);
+    return newSource;
+  },
+
+  removeCustomSearchSource: (id) => {
+    const cur = get().settings;
+    const filtered = cur.customSearchSources.filter((s) => s.id !== id);
+    const nextEngine = cur.searchEngine === id ? 'bilibili' : cur.searchEngine;
+    const next: UserSettings = {
+      ...cur,
+      customSearchSources: filtered,
+      searchEngine: nextEngine,
+    };
+    set({ settings: next });
+    persist(next);
+  },
+
+  recordSearchHistory: (rawQuery) => {
+    const cur = get().settings;
+    if (!cur.enableSearchHistory) return;
+    const q = rawQuery.trim();
+    if (!q) return;
+    const nextHistory = [q, ...cur.searchHistory.filter((item) => item !== q)].slice(0, 8);
+    const next: UserSettings = { ...cur, searchHistory: nextHistory };
+    set({ settings: next });
+    persist(next);
+  },
+
+  removeSearchHistoryItem: (query) => {
+    const cur = get().settings;
+    const next: UserSettings = {
+      ...cur,
+      searchHistory: cur.searchHistory.filter((item) => item !== query),
+    };
+    set({ settings: next });
+    persist(next);
+  },
+
+  clearSearchHistory: () => {
+    const next: UserSettings = { ...get().settings, searchHistory: [] };
+    set({ settings: next });
+    persist(next);
+  },
+
+  recordBookmarkVisit: (bookmarkId) => {
+    const cur = get().settings;
+    const prev = cur.bookmarkVisits[bookmarkId];
+    const next: UserSettings = {
+      ...cur,
+      bookmarkVisits: {
+        ...cur.bookmarkVisits,
+        [bookmarkId]: {
+          count: (prev?.count ?? 0) + 1,
+          lastAt: Date.now(),
+        },
+      },
+    };
+    set({ settings: next });
+    persist(next);
+  },
+
+  clearBookmarkVisits: () => {
+    const next: UserSettings = { ...get().settings, bookmarkVisits: {} };
+    set({ settings: next });
+    persist(next);
+  },
+
+  importSettingsData: (raw) => {
+    const next: UserSettings = {
+      ...DEFAULT_SETTINGS,
+      ...get().settings,
+      ...raw,
     };
     set({ settings: next });
     persist(next);
