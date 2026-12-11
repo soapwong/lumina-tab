@@ -3,6 +3,7 @@ import {
   Check,
   Download,
   Eye,
+  FileUp,
   ImagePlus,
   LayoutGrid,
   PanelTop,
@@ -13,6 +14,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { parseNetscapeBookmarksHtml } from '../services/htmlBookmarkParser';
 import type { RootContainer } from '../types/bookmark';
 import type { CardDensity, SearchSourceGroup, ThemeId, UserSettings } from '../types/settings';
 import { useBookmarkStore } from '../store/useBookmarkStore';
@@ -97,15 +99,41 @@ export function SettingsDrawer({
   const addCustomSearchSource = useSettingsStore((s) => s.addCustomSearchSource);
   const removeCustomSearchSource = useSettingsStore((s) => s.removeCustomSearchSource);
   const clearBookmarkVisits = useSettingsStore((s) => s.clearBookmarkVisits);
+  const setExternalBookmarkImport = useSettingsStore((s) => s.setExternalBookmarkImport);
   const importSettingsData = useSettingsStore((s) => s.importSettingsData);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const configFileRef = useRef<HTMLInputElement>(null);
+  const htmlBookmarkRef = useRef<HTMLInputElement>(null);
   const [customName, setCustomName] = useState('');
   const [customUrl, setCustomUrl] = useState('');
   const [customGroup, setCustomGroup] = useState<SearchSourceGroup>('video');
 
   if (!open) return null;
+
+  const handleImportExternalHtml = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = parseNetscapeBookmarksHtml(String(reader.result), file.name);
+        if (parsed.categories.length === 0 && parsed.bookmarks.length === 0) {
+          showToast('未从该 HTML 文件中解析出书签内容', 'danger');
+          return;
+        }
+        setExternalBookmarkImport(parsed);
+        showToast(
+          `已导入外部书签：${parsed.categories.length} 个大类，${parsed.bookmarks.length} 个网址`,
+          'success'
+        );
+      } catch {
+        showToast('解析书签 HTML 文件失败', 'danger');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
 
   const handleAddCustomSource = () => {
     const name = customName.trim();
@@ -499,6 +527,18 @@ export function SettingsDrawer({
                 checked: settings.enableSearchHistory,
                 onChange: (v: boolean) => updateSettings({ enableSearchHistory: v }),
               },
+              {
+                label: '显示顶部极简时钟与日期',
+                desc: '在首页最上方展示当前时间、问候语与快捷键提示',
+                checked: settings.showClockBanner,
+                onChange: (v: boolean) => updateSettings({ showClockBanner: v }),
+              },
+              {
+                label: '启用 1~9 数字键直达置顶书签',
+                desc: '非输入状态下按数字键 1~9 快速打开星标或快捷区书签',
+                checked: settings.enableNumberHotkeys,
+                onChange: (v: boolean) => updateSettings({ enableNumberHotkeys: v }),
+              },
             ].map((item) => (
               <label
                 key={item.label}
@@ -640,7 +680,60 @@ export function SettingsDrawer({
             )}
           </section>
 
-          {/* 7. Root Bookmark Containers */}
+          {/* 7. Cross-browser HTML Bookmark Import */}
+          <section className="space-y-2">
+            <h3 className="text-[12.5px] font-bold" style={{ color: 'var(--text-secondary)' }}>
+              跨浏览器书签导入（HTML）
+            </h3>
+            <div className="p-3 rounded-2xl bg-white/80 border border-slate-200/75 space-y-2.5">
+              <p className="text-[11.5px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                可导入 Chrome 或 Edge 导出的标准书签 <code className="font-mono">.html</code>{' '}
+                文件，在首页以「外部导入」大类只读平铺展示并参与拼音搜索。
+              </p>
+              <input
+                ref={htmlBookmarkRef}
+                type="file"
+                accept=".html,.htm,text/html"
+                onChange={handleImportExternalHtml}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => htmlBookmarkRef.current?.click()}
+                className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border border-slate-200 bg-white text-[12px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                <FileUp className="w-3.5 h-3.5 text-indigo-500" />
+                {settings.externalBookmarkImport ? '重新导入书签 HTML' : '选择书签 HTML 文件'}
+              </button>
+
+              {settings.externalBookmarkImport && (
+                <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200/60">
+                  <div className="min-w-0">
+                    <div className="text-[12px] font-semibold truncate text-slate-700">
+                      {settings.externalBookmarkImport.fileName}
+                    </div>
+                    <div className="text-[10.5px] text-slate-400">
+                      {settings.externalBookmarkImport.categories.length} 个大类 ·{' '}
+                      {settings.externalBookmarkImport.bookmarks.length} 个网址
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExternalBookmarkImport(null);
+                      showToast('已移除外部导入的书签', 'info');
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11.5px] font-medium text-rose-600 hover:bg-rose-50 shrink-0 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    移除
+                  </button>
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* 8. Root Bookmark Containers */}
           {roots.length > 0 && (
             <section className="space-y-2">
               <h3 className="text-[12.5px] font-bold" style={{ color: 'var(--text-secondary)' }}>

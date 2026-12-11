@@ -1,3 +1,5 @@
+import type { ExternalBookmarkImport } from './bookmark';
+
 export type ThemeId = 'mist' | 'aurora' | 'paper' | 'wallpaper';
 
 export type SubCategoryViewMode = 'tiled' | 'tabs';
@@ -62,6 +64,9 @@ export interface UserSettings {
   showQuickAccess: boolean;
   showStarredSection: boolean;
   showFrequentSection: boolean;
+  showClockBanner: boolean;
+  enableNumberHotkeys: boolean;
+  externalBookmarkImport: ExternalBookmarkImport | null;
   bookmarkVisits: Record<string, BookmarkVisitStat>;
   hiddenRootIds: string[];
   hiddenFolderIds: string[];
@@ -88,6 +93,9 @@ export const DEFAULT_SETTINGS: UserSettings = {
   showQuickAccess: true,
   showStarredSection: true,
   showFrequentSection: true,
+  showClockBanner: true,
+  enableNumberHotkeys: true,
+  externalBookmarkImport: null,
   bookmarkVisits: {},
   hiddenRootIds: [],
   hiddenFolderIds: [],

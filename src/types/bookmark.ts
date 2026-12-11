@@ -80,3 +80,10 @@ export interface DragPayload {
   index: number;
   title: string;
 }
+
+export interface ExternalBookmarkImport {
+  fileName: string;
+  importedAt: number;
+  categories: CategoryNode[];
+  bookmarks: BookmarkItem[];
+}

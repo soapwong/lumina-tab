@@ -551,3 +551,49 @@ export function normalizeUrl(raw: string): string {
   }
   return `https://${trimmed}`;
 }
+
+/**
+ * Finds all non-root folders whose subtree contains zero bookmarks.
+ * When a parent folder itself is empty, only the top-most empty folder is returned
+ * so removeTree() cleans the entire empty subtree in one step.
+ */
+export function findEmptyFolders(
+  rawTree: RawBookmarkNode[]
+): Array<{ id: string; title: string; pathLabel: string }> {
+  const result: Array<{ id: string; title: string; pathLabel: string }> = [];
+  const rootWrapper = rawTree[0];
+  const rawRoots = rootWrapper?.children ?? [];
+
+  const countBookmarksInSubtree = (node: RawBookmarkNode): number => {
+    if (node.url) return 1;
+    let total = 0;
+    for (const child of node.children ?? []) {
+      total += countBookmarksInSubtree(child);
+    }
+    return total;
+  };
+
+  const walk = (node: RawBookmarkNode, pathParts: string[]) => {
+    for (const child of node.children ?? []) {
+      if (child.url) continue;
+      const title = child.title?.trim() || '未命名文件夹';
+      const nextPath = [...pathParts, title];
+      if (countBookmarksInSubtree(child) === 0) {
+        result.push({
+          id: child.id,
+          title,
+          pathLabel: nextPath.join(' / '),
+        });
+      } else {
+        walk(child, nextPath);
+      }
+    }
+  };
+
+  rawRoots.forEach((root, idx) => {
+    const rootTitle = root.title?.trim() || (idx === 0 ? '收藏夹栏' : '其他收藏夹');
+    walk(root, [rootTitle]);
+  });
+
+  return result;
+}

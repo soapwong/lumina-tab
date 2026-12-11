@@ -11,6 +11,7 @@ interface QuickAccessBarProps {
   showQuickAccess: boolean;
   showStarred: boolean;
   showFrequent: boolean;
+  enableNumberHotkeys: boolean;
   primaryRootId: string;
   openInNewTab: boolean;
   onBookmarkContextMenu: (e: MouseEvent, bookmark: BookmarkItem) => void;
@@ -24,6 +25,7 @@ export function QuickAccessBar({
   showQuickAccess,
   showStarred,
   showFrequent,
+  enableNumberHotkeys,
   primaryRootId,
   openInNewTab,
   onBookmarkContextMenu,
@@ -83,7 +85,7 @@ export function QuickAccessBar({
             </span>
           </div>
           <div className="flex flex-wrap gap-2">
-            {starredBookmarks.map((bm) => (
+            {starredBookmarks.map((bm, idx) => (
               <BookmarkCard
                 key={`star_${bm.id}`}
                 bookmark={bm}
@@ -92,6 +94,7 @@ export function QuickAccessBar({
                 onContextMenu={onBookmarkContextMenu}
                 onOpenMenuButton={onBookmarkContextMenu}
                 compactPill
+                shortcutNumber={enableNumberHotkeys && idx < 9 ? idx + 1 : undefined}
               />
             ))}
           </div>
@@ -182,7 +185,7 @@ export function QuickAccessBar({
           </div>
 
           <div className="flex flex-wrap gap-2">
-            {quickBookmarks.map((bm) => (
+            {quickBookmarks.map((bm, idx) => (
               <BookmarkCard
                 key={bm.id}
                 bookmark={bm}
@@ -191,6 +194,9 @@ export function QuickAccessBar({
                 onContextMenu={onBookmarkContextMenu}
                 onOpenMenuButton={onBookmarkContextMenu}
                 compactPill
+                shortcutNumber={
+                  enableNumberHotkeys && !hasStarred && idx < 9 ? idx + 1 : undefined
+                }
               />
             ))}
           </div>

@@ -198,6 +198,7 @@ export function CategorySection({
     void moveNode(movingId, { parentId: targetFolderId }, `已移入「${label}」：${movingTitle}`);
   };
 
+  const isExternalCategory = category.rootId === '__external__';
   const activeSubGroup = category.subGroups.find((sg) => sg.id === activeTabId);
   const allTabBookmarks: BookmarkItem[] = [
     ...category.directBookmarks,
@@ -231,21 +232,25 @@ export function CategorySection({
 
       {/* Category Header */}
       <div
-        onContextMenu={(e) => onCategoryContextMenu(e, category)}
+        onContextMenu={(e) => {
+          if (!isExternalCategory) onCategoryContextMenu(e, category);
+        }}
         className="group/cat flex flex-wrap items-center justify-between gap-3 select-none"
       >
         <div className="flex items-center gap-2.5 min-w-0">
           {/* Drag handle for reordering categories */}
-          <div
-            draggable
-            onDragStart={handleCategoryDragStart}
-            onDragEnd={() => setDragPayload(null)}
-            title="按住拖拽调整大类排序"
-            className="p-1 -ml-1.5 rounded-lg cursor-grab active:cursor-grabbing opacity-30 group-hover/cat:opacity-80 hover:bg-black/[0.04] transition-opacity"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            <GripVertical className="w-4 h-4" />
-          </div>
+          {!isExternalCategory && (
+            <div
+              draggable
+              onDragStart={handleCategoryDragStart}
+              onDragEnd={() => setDragPayload(null)}
+              title="按住拖拽调整大类排序"
+              className="p-1 -ml-1.5 rounded-lg cursor-grab active:cursor-grabbing opacity-30 group-hover/cat:opacity-80 hover:bg-black/[0.04] transition-opacity"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              <GripVertical className="w-4 h-4" />
+            </div>
+          )}
 
           {/* Category icon / Emoji badge */}
           <button
@@ -358,26 +363,30 @@ export function CategorySection({
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={() => onAddBookmark(defaultAddFolderId)}
-            title="添加书签到此大类"
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[12px] font-medium hover:bg-black/[0.045] transition-colors cursor-pointer opacity-75 group-hover/cat:opacity-100"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">添加</span>
-          </button>
+          {!isExternalCategory && (
+            <>
+              <button
+                type="button"
+                onClick={() => onAddBookmark(defaultAddFolderId)}
+                title="添加书签到此大类"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[12px] font-medium hover:bg-black/[0.045] transition-colors cursor-pointer opacity-75 group-hover/cat:opacity-100"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">添加</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={(e) => onCategoryContextMenu(e, category)}
-            title="大类设置（新建小类 / 图标配色 / 重命名 / 隐藏 / 删除）"
-            className="p-1.5 rounded-xl hover:bg-black/[0.05] transition-colors cursor-pointer"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            <MoreHorizontal className="w-4 h-4" />
-          </button>
+              <button
+                type="button"
+                onClick={(e) => onCategoryContextMenu(e, category)}
+                title="大类设置（新建小类 / 图标配色 / 重命名 / 隐藏 / 删除）"
+                className="p-1.5 rounded-xl hover:bg-black/[0.05] transition-colors cursor-pointer"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <MoreHorizontal className="w-4 h-4" />
+              </button>
+            </>
+          )}
 
           <button
             type="button"

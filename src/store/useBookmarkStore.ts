@@ -54,6 +54,7 @@ interface BookmarkState {
   deleteNode: (id: string, isFolder: boolean, title: string) => Promise<void>;
   batchMoveBookmarks: (ids: string[], parentId: string, targetLabel: string) => Promise<void>;
   batchDeleteBookmarks: (ids: string[]) => Promise<void>;
+  batchDeleteFolders: (ids: string[]) => Promise<void>;
   resetDemoBookmarks: () => Promise<void>;
 }
 
@@ -182,6 +183,14 @@ export const useBookmarkStore = create<BookmarkState>((set, get) => ({
     await get().loadTree();
     set({ selectedBookmarkIds: [], batchMode: false });
     get().showToast(`已批量删除 ${ids.length} 个书签`, 'danger');
+  },
+
+  batchDeleteFolders: async (ids) => {
+    for (const id of ids) {
+      await removeBookmarkNode(id, true);
+    }
+    await get().loadTree();
+    get().showToast(`已清理 ${ids.length} 个空文件夹`, 'success');
   },
 
   resetDemoBookmarks: async () => {

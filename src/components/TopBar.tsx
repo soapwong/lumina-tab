@@ -319,7 +319,11 @@ export function TopBar({
             <button
               type="button"
               onClick={() => setCommandPaletteOpen(true)}
-              title="打开快捷搜索命令面板 (Ctrl + K)"
+              title={`打开快捷搜索命令面板（${
+                typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.userAgent)
+                  ? '⌘ + K'
+                  : 'Alt + K'
+              } 或 /）`}
               className="hidden sm:inline-flex items-center gap-0.5 mr-2 px-2 py-1 rounded-lg border text-[11px] font-medium shrink-0 hover:bg-black/[0.04] transition-colors cursor-pointer"
               style={{
                 borderColor: 'var(--border-subtle)',
@@ -327,7 +331,11 @@ export function TopBar({
                 backgroundColor: 'var(--surface-subtle)',
               }}
             >
-              <span>Ctrl K</span>
+              <span>
+                {typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.userAgent)
+                  ? '⌘ K'
+                  : 'Alt K'}
+              </span>
             </button>
           )}
 

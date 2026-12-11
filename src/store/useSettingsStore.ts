@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { loadSettings, saveSettings } from '../services/storageService';
+import type { ExternalBookmarkImport } from '../types/bookmark';
 import {
   DEFAULT_SETTINGS,
   type AccentColorKey,
@@ -38,6 +39,7 @@ interface SettingsState {
   clearSearchHistory: () => void;
   recordBookmarkVisit: (bookmarkId: string) => void;
   clearBookmarkVisits: () => void;
+  setExternalBookmarkImport: (data: ExternalBookmarkImport | null) => void;
   importSettingsData: (raw: Partial<UserSettings>) => void;
   resetSettings: () => void;
 }
@@ -274,6 +276,12 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
 
   clearBookmarkVisits: () => {
     const next: UserSettings = { ...get().settings, bookmarkVisits: {} };
+    set({ settings: next });
+    persist(next);
+  },
+
+  setExternalBookmarkImport: (externalBookmarkImport) => {
+    const next: UserSettings = { ...get().settings, externalBookmarkImport };
     set({ settings: next });
     persist(next);
   },

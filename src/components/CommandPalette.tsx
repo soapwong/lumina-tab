@@ -63,8 +63,13 @@ export function CommandPalette({ searchIndex, allBookmarks }: CommandPaletteProp
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') {
+    const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.userAgent);
+    if (
+      e.key === 'Escape' ||
+      (e.key.toLowerCase() === 'k' && (isMac ? e.metaKey : e.altKey))
+    ) {
       e.preventDefault();
+      e.stopPropagation();
       setOpen(false);
       return;
     }
@@ -131,7 +136,9 @@ export function CommandPalette({ searchIndex, allBookmarks }: CommandPaletteProp
             </button>
           )}
           <kbd className="text-[11px] font-medium px-2 py-0.5 rounded-md border border-slate-200 text-slate-400 bg-slate-50">
-            ESC
+            {typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.userAgent)
+              ? '⌘K / ESC'
+              : 'Alt+K / ESC'}
           </kbd>
         </div>
 

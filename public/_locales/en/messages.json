@@ -10,5 +10,8 @@
   },
   "actionTitle": {
     "message": "Open Lumina Tab"
+  },
+  "commandPaletteDesc": {
+    "message": "Open quick search command palette"
   }
 }

@@ -3,7 +3,7 @@
   "default_locale": "zh_CN",
   "name": "__MSG_appName__",
   "short_name": "__MSG_appShortName__",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "__MSG_appDesc__",
   "homepage_url": "https://github.com/soapwong/lumina-tab",
   "permissions": [
@@ -25,6 +25,15 @@
   },
   "background": {
     "service_worker": "background.js"
+  },
+  "commands": {
+    "open-command-palette": {
+      "suggested_key": {
+        "default": "Alt+K",
+        "mac": "Command+Shift+K"
+      },
+      "description": "__MSG_commandPaletteDesc__"
+    }
   },
   "icons": {
     "16": "icons/icon16.png",

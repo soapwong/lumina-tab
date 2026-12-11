@@ -10,5 +10,8 @@
   },
   "actionTitle": {
     "message": "打开 Lumina 收藏夹导航"
+  },
+  "commandPaletteDesc": {
+    "message": "打开快捷搜索命令面板"
   }
 }

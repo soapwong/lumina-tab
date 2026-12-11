@@ -13,6 +13,7 @@ interface BookmarkCardProps {
   onContextMenu: (e: MouseEvent, bookmark: BookmarkItem) => void;
   onOpenMenuButton: (e: MouseEvent, bookmark: BookmarkItem) => void;
   compactPill?: boolean;
+  shortcutNumber?: number;
 }
 
 export function BookmarkCard({
@@ -22,6 +23,7 @@ export function BookmarkCard({
   onContextMenu,
   onOpenMenuButton,
   compactPill = false,
+  shortcutNumber,
 }: BookmarkCardProps) {
   const dragPayload = useBookmarkStore((s) => s.dragPayload);
   const setDragPayload = useBookmarkStore((s) => s.setDragPayload);
@@ -35,14 +37,17 @@ export function BookmarkCard({
 
   const [dropSide, setDropSide] = useState<'before' | 'after' | null>(null);
   const isStarred = starredIds.includes(bookmark.id);
-  const isSelected = batchMode && selectedBookmarkIds.includes(bookmark.id);
+  const isExternal = bookmark.id.startsWith('ext_');
+  const isSelected = batchMode && !isExternal && selectedBookmarkIds.includes(bookmark.id);
   const isBeingDragged = dragPayload?.kind === 'bookmark' && dragPayload.id === bookmark.id;
 
   const handleCardClick = (e: MouseEvent<HTMLAnchorElement>) => {
     if (batchMode) {
       e.preventDefault();
       e.stopPropagation();
-      toggleSelectBookmark(bookmark.id);
+      if (!isExternal) {
+        toggleSelectBookmark(bookmark.id);
+      }
       return;
     }
     recordBookmarkVisit(bookmark.id);
@@ -151,6 +156,18 @@ export function BookmarkCard({
         {isStarred && (
           <Star className="w-3 h-3 shrink-0 fill-amber-400 text-amber-400" />
         )}
+        {shortcutNumber !== undefined && shortcutNumber >= 1 && shortcutNumber <= 9 && (
+          <span
+            className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md tabular-nums shrink-0"
+            style={{
+              backgroundColor: 'var(--surface-pill)',
+              color: 'var(--text-muted)',
+            }}
+            title={`按数字键 ${shortcutNumber} 直达`}
+          >
+            {shortcutNumber}
+          </span>
+        )}
       </a>
     );
   }
@@ -168,14 +185,17 @@ export function BookmarkCard({
       href={bookmark.url}
       target={openInNewTab ? '_blank' : '_self'}
       rel={openInNewTab ? 'noopener noreferrer' : undefined}
-      draggable={!batchMode}
+      draggable={!batchMode && !isExternal}
       onClick={handleCardClick}
       onDragStart={handleDragStart}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
       onDragEnd={handleDragEnd}
-      onContextMenu={(e) => onContextMenu(e, bookmark)}
+      onContextMenu={(e) => {
+        if (isExternal) return;
+        onContextMenu(e, bookmark);
+      }}
       title={`${bookmark.title}\n${bookmark.url}`}
       className={`lumina-card group relative flex items-center min-w-0 no-underline cursor-pointer ${paddingClass} ${
         isBeingDragged ? 'opacity-40 scale-[0.97]' : ''
@@ -225,7 +245,7 @@ export function BookmarkCard({
         )}
       </div>
 
-      {batchMode ? (
+      {batchMode && !isExternal ? (
         <span
           className={`w-4 h-4 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
             isSelected
@@ -235,7 +255,7 @@ export function BookmarkCard({
         >
           {isSelected && <Check className="w-3 h-3" />}
         </span>
-      ) : (
+      ) : !isExternal ? (
         <>
           {/* Subtle hover micro-actions (Star + More Menu) */}
           <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-150 bg-white/92 backdrop-blur-sm rounded-lg px-0.5 py-0.5 shadow-sm border border-black/[0.06]">
@@ -274,7 +294,7 @@ export function BookmarkCard({
             <Star className="w-3 h-3 shrink-0 fill-amber-400 text-amber-400 group-hover:opacity-0 transition-opacity" />
           )}
         </>
-      )}
+      ) : null}
     </a>
   );
 }

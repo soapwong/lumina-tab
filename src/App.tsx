@@ -24,6 +24,7 @@ import { BookmarkCard } from './components/BookmarkCard';
 import { BookmarkHealthModal } from './components/BookmarkHealthModal';
 import { BookmarkModal, type ModalState } from './components/BookmarkModal';
 import { CategorySection } from './components/CategorySection';
+import { ClockBanner } from './components/ClockBanner';
 import { CommandPalette } from './components/CommandPalette';
 import { ContextMenu, type ContextMenuTarget } from './components/ContextMenu';
 import { QuickAccessBar } from './components/QuickAccessBar';
@@ -37,6 +38,7 @@ export default function App() {
   const toggleStarBookmark = useSettingsStore((s) => s.toggleStarBookmark);
   const starBookmarksBatch = useSettingsStore((s) => s.starBookmarksBatch);
   const recordSearchHistory = useSettingsStore((s) => s.recordSearchHistory);
+  const recordBookmarkVisit = useSettingsStore((s) => s.recordBookmarkVisit);
   const hideFolder = useSettingsStore((s) => s.hideFolder);
   const expandCategoryIfCollapsed = useSettingsStore((s) => s.toggleCollapseCategory);
 
@@ -49,7 +51,10 @@ export default function App() {
   const setActiveSpyCategoryId = useBookmarkStore((s) => s.setActiveSpyCategoryId);
   const inlineSearch = useBookmarkStore((s) => s.inlineSearch);
   const setInlineSearch = useBookmarkStore((s) => s.setInlineSearch);
+  const commandPaletteOpen = useBookmarkStore((s) => s.commandPaletteOpen);
   const setCommandPaletteOpen = useBookmarkStore((s) => s.setCommandPaletteOpen);
+  const settingsOpen = useBookmarkStore((s) => s.settingsOpen);
+  const healthModalOpen = useBookmarkStore((s) => s.healthModalOpen);
   const batchMode = useBookmarkStore((s) => s.batchMode);
   const selectedBookmarkIds = useBookmarkStore((s) => s.selectedBookmarkIds);
   const toggleBatchMode = useBookmarkStore((s) => s.toggleBatchMode);
@@ -76,24 +81,17 @@ export default function App() {
     return unsubscribe;
   }, [initSettings, startSync]);
 
-  // Global keyboard shortcuts (Ctrl/Cmd+K or "/" opens Command Palette)
+  // Subscribe to MV3 background commands (Alt+K / Cmd+Shift+K even when focus is in address bar)
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setCommandPaletteOpen(true);
-        return;
-      }
-      if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        const tag = (e.target as HTMLElement | null)?.tagName;
-        if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
-          e.preventDefault();
-          setCommandPaletteOpen(true);
-        }
+    if (typeof chrome === 'undefined' || !chrome.runtime?.onMessage) return;
+    const handler = (msg: { type?: string }) => {
+      if (msg?.type === 'TOGGLE_COMMAND_PALETTE') {
+        const current = useBookmarkStore.getState().commandPaletteOpen;
+        setCommandPaletteOpen(!current);
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    chrome.runtime.onMessage.addListener(handler);
+    return () => chrome.runtime.onMessage.removeListener(handler);
   }, [setCommandPaletteOpen]);
 
   // Normalize Chrome/Edge bookmark tree with current visibility filters
@@ -103,8 +101,19 @@ export default function App() {
     [rawTree, settings.hiddenRootIds, settings.hiddenFolderIds]
   );
 
-  // Build pinyin-ready search index
-  const searchIndex = useMemo(() => buildSearchIndex(data.allBookmarks), [data.allBookmarks]);
+  // Merge optional external imported HTML bookmarks (read-only categories)
+  const mergedCategories = useMemo(() => {
+    const extCats = settings.externalBookmarkImport?.categories ?? [];
+    return [...data.categories, ...extCats];
+  }, [data.categories, settings.externalBookmarkImport]);
+
+  const mergedAllBookmarks = useMemo(() => {
+    const extBms = settings.externalBookmarkImport?.bookmarks ?? [];
+    return [...data.allBookmarks, ...extBms];
+  }, [data.allBookmarks, settings.externalBookmarkImport]);
+
+  // Build pinyin-ready search index across native + external bookmarks
+  const searchIndex = useMemo(() => buildSearchIndex(mergedAllBookmarks), [mergedAllBookmarks]);
 
   const inlineSearchResults = useMemo(() => {
     if (!inlineSearch.trim()) return [];
@@ -118,6 +127,77 @@ export default function App() {
       .map((id) => byId.get(id))
       .filter((b): b is BookmarkItem => Boolean(b));
   }, [data.allBookmarks, settings.starredBookmarkIds]);
+
+  // Global keyboard shortcuts: Alt+K (Win/Linux) / Cmd+K (Mac), "/", and 1~9 quick launch
+  useEffect(() => {
+    const isMac = /Mac|iPhone|iPad/i.test(navigator.userAgent);
+    const onKeyDown = (e: KeyboardEvent) => {
+      const keyLower = e.key.toLowerCase();
+      const isPaletteToggle = keyLower === 'k' && (isMac ? e.metaKey : e.altKey);
+      if (isPaletteToggle) {
+        e.preventDefault();
+        const current = useBookmarkStore.getState().commandPaletteOpen;
+        setCommandPaletteOpen(!current);
+        return;
+      }
+
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      const inEditable =
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        (e.target as HTMLElement | null)?.isContentEditable;
+      if (inEditable) return;
+
+      if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setCommandPaletteOpen(true);
+        return;
+      }
+
+      if (
+        settings.enableNumberHotkeys &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !e.shiftKey &&
+        !commandPaletteOpen &&
+        !settingsOpen &&
+        !healthModalOpen &&
+        !modal &&
+        !batchMode &&
+        e.key >= '1' &&
+        e.key <= '9'
+      ) {
+        const idx = Number(e.key) - 1;
+        const targets = starredBookmarks.length > 0 ? starredBookmarks : data.quickAccess;
+        const target = targets[idx];
+        if (target) {
+          e.preventDefault();
+          recordBookmarkVisit(target.id);
+          if (settings.openInNewTab) {
+            window.open(target.url, '_blank', 'noopener,noreferrer');
+          } else {
+            window.location.href = target.url;
+          }
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    setCommandPaletteOpen,
+    settings.enableNumberHotkeys,
+    settings.openInNewTab,
+    commandPaletteOpen,
+    settingsOpen,
+    healthModalOpen,
+    modal,
+    batchMode,
+    starredBookmarks,
+    data.quickAccess,
+    recordBookmarkVisit,
+  ]);
 
   const frequentBookmarks = useMemo(() => {
     const entries = Object.entries(settings.bookmarkVisits);
@@ -145,10 +225,10 @@ export default function App() {
   // Ensure focused category still exists
   useEffect(() => {
     if (!focusedCategoryId || focusedCategoryId === '__starred__') return;
-    if (!data.categories.some((c) => c.id === focusedCategoryId)) {
+    if (!mergedCategories.some((c) => c.id === focusedCategoryId)) {
       setFocusedCategoryId(null);
     }
-  }, [focusedCategoryId, data.categories, setFocusedCategoryId]);
+  }, [focusedCategoryId, mergedCategories, setFocusedCategoryId]);
 
   // ScrollSpy for sidebar active category indicator
   useEffect(() => {
@@ -234,10 +314,10 @@ export default function App() {
   );
 
   const visibleCategories = useMemo(() => {
-    if (focusedCategoryId === null) return data.categories;
+    if (focusedCategoryId === null) return mergedCategories;
     if (focusedCategoryId === '__starred__') return [];
-    return data.categories.filter((c) => c.id === focusedCategoryId);
-  }, [data.categories, focusedCategoryId]);
+    return mergedCategories.filter((c) => c.id === focusedCategoryId);
+  }, [mergedCategories, focusedCategoryId]);
 
   const allSearchSources = useMemo(
     () => getAllSearchSources(settings.customSearchSources),
@@ -298,8 +378,8 @@ export default function App() {
 
       {/* Sticky Top Header */}
       <TopBar
-        categoryCount={data.categories.length}
-        bookmarkCount={data.allBookmarks.length}
+        categoryCount={mergedCategories.length}
+        bookmarkCount={mergedAllBookmarks.length}
         isExtensionEnv={data.isExtensionEnv}
         onAddBookmark={() =>
           setModal({
@@ -320,8 +400,8 @@ export default function App() {
       <div className="flex-1 w-full max-w-[1620px] mx-auto px-4 sm:px-6 pt-5 pb-16 flex items-start gap-6">
         {/* Left Category Navigation Sidebar */}
         <SidebarNav
-          categories={data.categories}
-          totalBookmarks={data.allBookmarks.length}
+          categories={mergedCategories}
+          totalBookmarks={mergedAllBookmarks.length}
           starredCount={starredBookmarks.length}
           onSelectAll={() => {
             setInlineSearch('');
@@ -341,7 +421,7 @@ export default function App() {
         {/* Right Main Canvas */}
         <main className="flex-1 min-w-0 space-y-5">
           {/* Narrow-screen or collapsed-sidebar horizontal category strip */}
-          {data.categories.length > 0 && !isSearching && (
+          {mergedCategories.length > 0 && !isSearching && (
             <div
               className={`${
                 settings.sidebarCollapsed ? 'flex' : 'flex lg:hidden'
@@ -360,9 +440,9 @@ export default function App() {
                   color: focusedCategoryId === null ? 'var(--accent)' : 'var(--text-secondary)',
                 }}
               >
-                全部 ({data.allBookmarks.length})
+                全部 ({mergedAllBookmarks.length})
               </button>
-              {data.categories.map((cat) => (
+              {mergedCategories.map((cat) => (
                 <button
                   key={cat.id}
                   type="button"
@@ -554,6 +634,11 @@ export default function App() {
                 </section>
               ) : (
                 <>
+                  {/* Minimalist Clock Banner (pure clock + date + hotkey hint, only in Overview mode) */}
+                  {focusedCategoryId === null && settings.showClockBanner && (
+                    <ClockBanner enableNumberHotkeys={settings.enableNumberHotkeys} />
+                  )}
+
                   {/* Quick Access + Starred + Frequent Strips (only in Overview mode) */}
                   {focusedCategoryId === null && (
                     <QuickAccessBar
@@ -563,6 +648,7 @@ export default function App() {
                       showQuickAccess={settings.showQuickAccess}
                       showStarred={settings.showStarredSection}
                       showFrequent={settings.showFrequentSection}
+                      enableNumberHotkeys={settings.enableNumberHotkeys}
                       primaryRootId={primaryRootId}
                       openInNewTab={settings.openInNewTab}
                       onBookmarkContextMenu={handleBookmarkContextMenu}
@@ -711,11 +797,11 @@ export default function App() {
         onConfirmDelete={deleteNode}
       />
 
-      {/* Command Palette (Ctrl+K) */}
-      <CommandPalette searchIndex={searchIndex} allBookmarks={data.allBookmarks} />
+      {/* Command Palette (Alt+K / Cmd+K) */}
+      <CommandPalette searchIndex={searchIndex} allBookmarks={mergedAllBookmarks} />
 
-      {/* Bookmark Health & Duplicate Checker Modal */}
-      <BookmarkHealthModal allBookmarks={data.allBookmarks} />
+      {/* Bookmark Health & Duplicate Checker Modal (native bookmarks only) */}
+      <BookmarkHealthModal allBookmarks={data.allBookmarks} rawTree={rawTree} />
 
       {/* Right Settings Drawer */}
       <SettingsDrawer
