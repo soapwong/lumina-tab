@@ -3,13 +3,16 @@ import { loadSettings, saveSettings } from '../services/storageService';
 import type { ExternalBookmarkImport } from '../types/bookmark';
 import {
   DEFAULT_SETTINGS,
+  getAllSearchSources,
   type AccentColorKey,
+  type BookmarkCustomMeta,
   type CardDensity,
   type CustomSearchSource,
   type SearchEngineId,
   type SubCategoryViewMode,
   type ThemeId,
   type UserSettings,
+  type WebDavConfig,
 } from '../types/settings';
 
 interface SettingsState {
@@ -32,14 +35,17 @@ interface SettingsState {
   toggleStarBookmark: (bookmarkId: string) => void;
   starBookmarksBatch: (bookmarkIds: string[]) => void;
   setCategoryMeta: (categoryId: string, meta: { emoji?: string; accent?: AccentColorKey }) => void;
+  setBookmarkMeta: (bookmarkId: string, meta: BookmarkCustomMeta) => void;
   addCustomSearchSource: (source: Omit<CustomSearchSource, 'id'>) => CustomSearchSource;
   removeCustomSearchSource: (id: string) => void;
+  moveSearchSource: (id: string, direction: 'up' | 'down') => void;
   recordSearchHistory: (query: string) => void;
   removeSearchHistoryItem: (query: string) => void;
   clearSearchHistory: () => void;
   recordBookmarkVisit: (bookmarkId: string) => void;
   clearBookmarkVisits: () => void;
   setExternalBookmarkImport: (data: ExternalBookmarkImport | null) => void;
+  updateWebDav: (partial: Partial<WebDavConfig>) => void;
   importSettingsData: (raw: Partial<UserSettings>) => void;
   resetSettings: () => void;
 }
@@ -202,6 +208,26 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     persist(next);
   },
 
+  setBookmarkMeta: (bookmarkId, meta) => {
+    const cur = get().settings;
+    const nextMetaMap = { ...cur.bookmarkMeta };
+    const cleanNote = meta.note?.trim() || undefined;
+    const cleanEmoji = meta.emoji?.trim() || undefined;
+    const cleanColor = meta.badgeColor || undefined;
+    if (!cleanNote && !cleanEmoji && !cleanColor) {
+      delete nextMetaMap[bookmarkId];
+    } else {
+      nextMetaMap[bookmarkId] = {
+        note: cleanNote,
+        emoji: cleanEmoji,
+        badgeColor: cleanColor,
+      };
+    }
+    const next: UserSettings = { ...cur, bookmarkMeta: nextMetaMap };
+    set({ settings: next });
+    persist(next);
+  },
+
   addCustomSearchSource: (input) => {
     const cur = get().settings;
     const newSource: CustomSearchSource = {
@@ -224,8 +250,24 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     const next: UserSettings = {
       ...cur,
       customSearchSources: filtered,
+      searchSourceOrder: cur.searchSourceOrder.filter((item) => item !== id),
       searchEngine: nextEngine,
     };
+    set({ settings: next });
+    persist(next);
+  },
+
+  moveSearchSource: (id, direction) => {
+    const cur = get().settings;
+    const orderedIds = getAllSearchSources(cur.customSearchSources, cur.searchSourceOrder).map(
+      (s) => s.id
+    );
+    const idx = orderedIds.indexOf(id);
+    if (idx === -1) return;
+    const swapWith = direction === 'up' ? idx - 1 : idx + 1;
+    if (swapWith < 0 || swapWith >= orderedIds.length) return;
+    [orderedIds[idx], orderedIds[swapWith]] = [orderedIds[swapWith], orderedIds[idx]];
+    const next: UserSettings = { ...cur, searchSourceOrder: orderedIds };
     set({ settings: next });
     persist(next);
   },
@@ -282,6 +324,19 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
 
   setExternalBookmarkImport: (externalBookmarkImport) => {
     const next: UserSettings = { ...get().settings, externalBookmarkImport };
+    set({ settings: next });
+    persist(next);
+  },
+
+  updateWebDav: (partial) => {
+    const cur = get().settings;
+    const next: UserSettings = {
+      ...cur,
+      webdav: {
+        ...cur.webdav,
+        ...partial,
+      },
+    };
     set({ settings: next });
     persist(next);
   },

@@ -1,9 +1,11 @@
 import { pinyin } from 'pinyin-pro';
 import type { BookmarkItem } from '../types/bookmark';
+import type { BookmarkCustomMeta } from '../types/settings';
 
 export interface IndexedBookmark {
   item: BookmarkItem;
   titleLower: string;
+  noteLower: string;
   domainLower: string;
   urlLower: string;
   pathLower: string;
@@ -31,19 +33,25 @@ function getPinyinForms(text: string): { full: string; initials: string } {
   return result;
 }
 
-export function buildSearchIndex(bookmarks: BookmarkItem[]): IndexedBookmark[] {
+export function buildSearchIndex(
+  bookmarks: BookmarkItem[],
+  bookmarkMeta: Record<string, BookmarkCustomMeta> = {}
+): IndexedBookmark[] {
   return bookmarks.map((item) => {
     const pathText = item.folderPath.join(' ');
+    const noteText = bookmarkMeta[item.id]?.note?.trim() ?? '';
     const titlePy = getPinyinForms(item.title);
+    const notePy = getPinyinForms(noteText);
     const pathPy = getPinyinForms(pathText);
     return {
       item,
       titleLower: item.title.toLowerCase(),
+      noteLower: noteText.toLowerCase(),
       domainLower: item.domain.toLowerCase(),
       urlLower: item.url.toLowerCase(),
       pathLower: pathText.toLowerCase(),
-      pinyinFull: `${titlePy.full} ${pathPy.full}`.trim(),
-      pinyinInitials: `${titlePy.initials} ${pathPy.initials}`.trim(),
+      pinyinFull: `${titlePy.full} ${notePy.full} ${pathPy.full}`.trim(),
+      pinyinInitials: `${titlePy.initials} ${notePy.initials} ${pathPy.initials}`.trim(),
     };
   });
 }
@@ -71,6 +79,8 @@ export function searchIndexedBookmarks(
         tokenScore = 80;
       } else if (entry.titleLower.includes(token)) {
         tokenScore = 60;
+      } else if (entry.noteLower && entry.noteLower.includes(token)) {
+        tokenScore = 55;
       } else if (entry.domainLower.includes(token)) {
         tokenScore = 50;
       } else if (entry.pinyinInitials && entry.pinyinInitials.includes(token)) {

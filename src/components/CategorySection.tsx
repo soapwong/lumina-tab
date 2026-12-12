@@ -2,6 +2,7 @@ import { useEffect, useState, type DragEvent, type MouseEvent } from 'react';
 import {
   ChevronDown,
   ChevronRight,
+  ExternalLink,
   FolderPlus,
   GripVertical,
   LayoutGrid,
@@ -50,6 +51,7 @@ interface CategorySectionProps {
   onSubGroupContextMenu: (e: MouseEvent, subGroup: SubGroupNode) => void;
   onAddBookmark: (folderId: string) => void;
   onAddSubFolder: (parentCategoryId: string) => void;
+  onOpenAllBookmarks: (bookmarks: BookmarkItem[], label: string) => void;
 }
 
 export function CategorySection({
@@ -61,6 +63,7 @@ export function CategorySection({
   onSubGroupContextMenu,
   onAddBookmark,
   onAddSubFolder,
+  onOpenAllBookmarks,
 }: CategorySectionProps) {
   const settings = useSettingsStore((s) => s.settings);
   const toggleCollapseCategory = useSettingsStore((s) => s.toggleCollapseCategory);
@@ -239,6 +242,18 @@ export function CategorySection({
       >
         <div className="flex items-center gap-2.5 min-w-0">
           {/* Drag handle for reordering categories */}
+          {category.totalBookmarks > 0 && (
+            <button
+              type="button"
+              onClick={() => onOpenAllBookmarks(allTabBookmarks, category.title)}
+              title={`新标签页打开「${category.title}」全部 ${category.totalBookmarks} 个书签`}
+              className="p-1.5 rounded-xl hover:bg-black/[0.05] transition-colors cursor-pointer opacity-60 group-hover/cat:opacity-100"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+            </button>
+          )}
+
           {!isExternalCategory && (
             <div
               draggable
@@ -361,6 +376,18 @@ export function CategorySection({
                 <span className="hidden sm:inline">标签</span>
               </button>
             </div>
+          )}
+
+          {category.totalBookmarks > 0 && (
+            <button
+              type="button"
+              onClick={() => onOpenAllBookmarks(allTabBookmarks, category.title)}
+              title={`新标签页打开「${category.title}」全部 ${category.totalBookmarks} 个书签`}
+              className="p-1.5 rounded-xl hover:bg-black/[0.05] transition-colors cursor-pointer opacity-60 group-hover/cat:opacity-100"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+            </button>
           )}
 
           {!isExternalCategory && (
@@ -493,13 +520,24 @@ export function CategorySection({
                   onBookmarkContextMenu={onBookmarkContextMenu}
                   onSubGroupContextMenu={onSubGroupContextMenu}
                   onAddBookmark={onAddBookmark}
+                  onOpenAllBookmarks={onOpenAllBookmarks}
                 />
               ))}
             </div>
           ) : (
             /* Case 3: Sub-tabs Mode — Capsule Tab Bar switching between sub-groups inside the Category */
             <div className="animate-lumina-fade">
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-2.5 mb-3 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+              <div
+                onWheel={(e) => {
+                  const el = e.currentTarget;
+                  if (el.scrollWidth > el.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                    e.preventDefault();
+                    el.scrollLeft += e.deltaY;
+                  }
+                }}
+                className="flex items-center gap-1.5 overflow-x-auto pb-2.5 mb-3 border-b"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
                 {/* All tab */}
                 <button
                   type="button"

@@ -21,7 +21,7 @@ interface BookmarkModalProps {
   modal: ModalState | null;
   folderOptions: FolderOption[];
   onClose: () => void;
-  onAddBookmark: (input: { parentId: string; title: string; url: string }) => Promise<void>;
+  onAddBookmark: (input: { parentId: string; title: string; url: string }) => Promise<string | void>;
   onEditBookmark: (
     id: string,
     changes: { title: string; url: string; newParentId: string; oldParentId: string }
@@ -43,10 +43,12 @@ export function BookmarkModal({
 }: BookmarkModalProps) {
   const settings = useSettingsStore((s) => s.settings);
   const setCategoryMeta = useSettingsStore((s) => s.setCategoryMeta);
+  const setBookmarkMeta = useSettingsStore((s) => s.setBookmarkMeta);
 
   const [title, setTitle] = useState('');
   const [url, setUrl] = useState('');
   const [parentId, setParentId] = useState('');
+  const [note, setNote] = useState('');
   const [emoji, setEmoji] = useState('');
   const [accent, setAccent] = useState<AccentColorKey>('indigo');
   const [submitting, setSubmitting] = useState(false);
@@ -57,10 +59,15 @@ export function BookmarkModal({
     if (modal.kind === 'add-bookmark') {
       setTitle('');
       setUrl('');
+      setNote('');
+      setEmoji('');
       setParentId(modal.defaultParentId || folderOptions[0]?.id || '1');
     } else if (modal.kind === 'edit-bookmark') {
+      const bmMeta = settings.bookmarkMeta[modal.bookmark.id];
       setTitle(modal.bookmark.title);
       setUrl(modal.bookmark.url);
+      setNote(bmMeta?.note ?? '');
+      setEmoji(bmMeta?.emoji ?? '');
       setParentId(modal.bookmark.parentId);
     } else if (modal.kind === 'add-folder') {
       setTitle('');
@@ -72,7 +79,7 @@ export function BookmarkModal({
       setEmoji(meta?.emoji ?? '');
       setAccent(getCategoryAccentKey(modal.category.id, meta?.accent));
     }
-  }, [modal, folderOptions, settings.categoryMeta]);
+  }, [modal, folderOptions, settings.categoryMeta, settings.bookmarkMeta]);
 
   useEffect(() => {
     if (!modal) return;
@@ -92,7 +99,13 @@ export function BookmarkModal({
     try {
       if (modal.kind === 'add-bookmark') {
         if (!title.trim() || !url.trim()) return;
-        await onAddBookmark({ parentId, title: title.trim(), url: url.trim() });
+        const createdId = await onAddBookmark({ parentId, title: title.trim(), url: url.trim() });
+        if (createdId && (note.trim() || emoji.trim())) {
+          setBookmarkMeta(createdId, {
+            note: note.trim() || undefined,
+            emoji: emoji.trim() || undefined,
+          });
+        }
       } else if (modal.kind === 'edit-bookmark') {
         if (!title.trim() || !url.trim()) return;
         await onEditBookmark(modal.bookmark.id, {
@@ -100,6 +113,10 @@ export function BookmarkModal({
           url: url.trim(),
           newParentId: parentId,
           oldParentId: modal.bookmark.parentId,
+        });
+        setBookmarkMeta(modal.bookmark.id, {
+          note: note.trim() || undefined,
+          emoji: emoji.trim() || undefined,
         });
       } else if (modal.kind === 'add-folder') {
         if (!title.trim()) return;
@@ -217,6 +234,57 @@ export function BookmarkModal({
                     </option>
                   ))}
                 </select>
+              </div>
+
+              <div>
+                <label className="block text-[12.5px] font-semibold mb-1.5" style={{ color: 'var(--text-secondary)' }}>
+                  本地备注（支持拼音搜索，可选）
+                </label>
+                <input
+                  type="text"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder="例如：前端框架核心文档 / 免费高清素材"
+                  className={inputClass}
+                  style={{
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--text-primary)',
+                    ['--tw-ring-color' as string]: 'var(--accent-ring)',
+                  }}
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-[12.5px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                    自定义图标 Emoji（可选，留空用原图标）
+                  </label>
+                  {emoji && (
+                    <button
+                      type="button"
+                      onClick={() => setEmoji('')}
+                      className="text-[11.5px] text-indigo-600 hover:underline cursor-pointer"
+                    >
+                      恢复默认图标
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-8 gap-1 p-1.5 rounded-2xl bg-slate-50/80 border border-slate-200/70">
+                  {PRESET_EMOJIS.slice(0, 16).map((em) => (
+                    <button
+                      key={em}
+                      type="button"
+                      onClick={() => setEmoji(em)}
+                      className={`h-8 rounded-xl text-[16px] flex items-center justify-center transition-all cursor-pointer ${
+                        emoji === em
+                          ? 'bg-white shadow-sm ring-2 ring-indigo-500 scale-105'
+                          : 'hover:bg-white/80'
+                      }`}
+                    >
+                      {em}
+                    </button>
+                  ))}
+                </div>
               </div>
             </>
           )}

@@ -1,11 +1,17 @@
 import { useRef, useState, type ChangeEvent } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Check,
+  ChevronDown,
+  Cloud,
+  Columns2,
   Download,
   Eye,
   FileUp,
   ImagePlus,
   LayoutGrid,
+  Maximize2,
   PanelTop,
   Plus,
   RotateCcw,
@@ -15,8 +21,15 @@ import {
   X,
 } from 'lucide-react';
 import { parseNetscapeBookmarksHtml } from '../services/htmlBookmarkParser';
+import { downloadConfigFromWebDav, uploadConfigToWebDav } from '../services/webdavService';
 import type { RootContainer } from '../types/bookmark';
-import type { CardDensity, SearchSourceGroup, ThemeId, UserSettings } from '../types/settings';
+import {
+  getAllSearchSources,
+  type CardDensity,
+  type SearchSourceGroup,
+  type ThemeId,
+  type UserSettings,
+} from '../types/settings';
 import { useBookmarkStore } from '../store/useBookmarkStore';
 import { useSettingsStore } from '../store/useSettingsStore';
 
@@ -98,8 +111,10 @@ export function SettingsDrawer({
   const unhideFolder = useSettingsStore((s) => s.unhideFolder);
   const addCustomSearchSource = useSettingsStore((s) => s.addCustomSearchSource);
   const removeCustomSearchSource = useSettingsStore((s) => s.removeCustomSearchSource);
+  const moveSearchSource = useSettingsStore((s) => s.moveSearchSource);
   const clearBookmarkVisits = useSettingsStore((s) => s.clearBookmarkVisits);
   const setExternalBookmarkImport = useSettingsStore((s) => s.setExternalBookmarkImport);
+  const updateWebDav = useSettingsStore((s) => s.updateWebDav);
   const importSettingsData = useSettingsStore((s) => s.importSettingsData);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -108,8 +123,45 @@ export function SettingsDrawer({
   const [customName, setCustomName] = useState('');
   const [customUrl, setCustomUrl] = useState('');
   const [customGroup, setCustomGroup] = useState<SearchSourceGroup>('video');
+  const [orderOpen, setOrderOpen] = useState(false);
+  const [webdavOpen, setWebdavOpen] = useState(false);
+  const [webdavBusy, setWebdavBusy] = useState<'up' | 'down' | null>(null);
 
   if (!open) return null;
+
+  const orderedSources = getAllSearchSources(
+    settings.customSearchSources,
+    settings.searchSourceOrder
+  );
+
+  const handleWebDavUpload = async () => {
+    if (webdavBusy) return;
+    setWebdavBusy('up');
+    try {
+      await uploadConfigToWebDav(settings.webdav, settings);
+      updateWebDav({ lastSyncAt: Date.now() });
+      showToast('已将配置上传到 WebDAV 云端', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'WebDAV 上传失败', 'danger');
+    } finally {
+      setWebdavBusy(null);
+    }
+  };
+
+  const handleWebDavDownload = async () => {
+    if (webdavBusy) return;
+    setWebdavBusy('down');
+    try {
+      const incoming = await downloadConfigFromWebDav(settings.webdav);
+      importSettingsData(incoming);
+      updateWebDav({ lastSyncAt: Date.now() });
+      showToast('已从 WebDAV 拉取并应用云端配置', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'WebDAV 拉取失败', 'danger');
+    } finally {
+      setWebdavBusy(null);
+    }
+  };
 
   const handleImportExternalHtml = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -159,10 +211,11 @@ export function SettingsDrawer({
   const handleExportConfig = () => {
     const exportPayload = {
       app: 'lumina-tab',
-      version: '1.1.0',
+      version: '1.3.0',
       exportedAt: new Date().toISOString(),
       settings: {
         ...settings,
+        webdav: undefined,
         // Avoid bloating export with huge base64 local wallpapers unless small
         wallpaperDataUrl:
           settings.wallpaperDataUrl && settings.wallpaperDataUrl.length < 300_000
@@ -490,6 +543,71 @@ export function SettingsDrawer({
             </div>
           </section>
 
+          {/* 3.5. Page Layout & Canvas Width */}
+          <section className="space-y-2.5">
+            <h3 className="text-[12.5px] font-bold" style={{ color: 'var(--text-secondary)' }}>
+              页面排版布局
+            </h3>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => updateSettings({ categoryColumns: 1 })}
+                className={`flex items-center gap-2 p-2.5 rounded-2xl border text-left transition-all cursor-pointer ${
+                  settings.categoryColumns === 1
+                    ? 'border-indigo-400 bg-indigo-50/50 text-indigo-700'
+                    : 'border-slate-200 bg-white/80 text-slate-600 hover:border-slate-300'
+                }`}
+              >
+                <LayoutGrid className="w-4 h-4 shrink-0" />
+                <div>
+                  <div className="text-[12.5px] font-semibold">单列宽展</div>
+                  <div className="text-[10.5px] opacity-75">大类纵向依次排布</div>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => updateSettings({ categoryColumns: 2 })}
+                className={`flex items-center gap-2 p-2.5 rounded-2xl border text-left transition-all cursor-pointer ${
+                  settings.categoryColumns === 2
+                    ? 'border-indigo-400 bg-indigo-50/50 text-indigo-700'
+                    : 'border-slate-200 bg-white/80 text-slate-600 hover:border-slate-300'
+                }`}
+              >
+                <Columns2 className="w-4 h-4 shrink-0" />
+                <div>
+                  <div className="text-[12.5px] font-semibold">双栏 Bento</div>
+                  <div className="text-[10.5px] opacity-75">宽屏两列并排</div>
+                </div>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => updateSettings({ canvasWidth: 'normal' })}
+                className={`py-2 px-3 rounded-xl border text-[12px] font-semibold transition-all cursor-pointer ${
+                  settings.canvasWidth === 'normal'
+                    ? 'border-indigo-400 bg-indigo-50/50 text-indigo-700'
+                    : 'border-slate-200 bg-white/80 text-slate-600 hover:border-slate-300'
+                }`}
+              >
+                标准居中画布
+              </button>
+              <button
+                type="button"
+                onClick={() => updateSettings({ canvasWidth: 'wide' })}
+                className={`inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border text-[12px] font-semibold transition-all cursor-pointer ${
+                  settings.canvasWidth === 'wide'
+                    ? 'border-indigo-400 bg-indigo-50/50 text-indigo-700'
+                    : 'border-slate-200 bg-white/80 text-slate-600 hover:border-slate-300'
+                }`}
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+                宽屏满铺
+              </button>
+            </div>
+          </section>
+
           {/* 4. Display Toggles */}
           <section className="space-y-2.5">
             <h3 className="text-[12.5px] font-bold" style={{ color: 'var(--text-secondary)' }}>
@@ -633,6 +751,63 @@ export function SettingsDrawer({
                   ))}
                 </div>
               )}
+
+              {/* Search source order adjuster */}
+              <div className="pt-1 border-t border-slate-200/70">
+                <button
+                  type="button"
+                  onClick={() => setOrderOpen((v) => !v)}
+                  className="w-full flex items-center justify-between py-1 text-[12px] font-semibold text-slate-600 hover:text-indigo-600 cursor-pointer"
+                >
+                  <span>调整搜索源顺序（影响一键联搜前后顺序）</span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform ${orderOpen ? 'rotate-180' : ''}`}
+                  />
+                </button>
+                {orderOpen && (
+                  <div className="mt-1.5 space-y-1 max-h-48 overflow-y-auto pr-0.5">
+                    {orderedSources.map((src, idx) => (
+                      <div
+                        key={src.id}
+                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200/60"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: src.accent }}
+                          />
+                          <span className="text-[12px] font-medium truncate text-slate-700">
+                            {src.name}
+                          </span>
+                          <span className="text-[10.5px] text-slate-400 shrink-0">
+                            {src.group === 'video' ? '视频' : '网页'}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => moveSearchSource(src.id, 'up')}
+                            title="上移"
+                            className="p-1 rounded-md hover:bg-white disabled:opacity-30 cursor-pointer"
+                          >
+                            <ArrowUp className="w-3 h-3 text-slate-600" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === orderedSources.length - 1}
+                            onClick={() => moveSearchSource(src.id, 'down')}
+                            title="下移"
+                            className="p-1 rounded-md hover:bg-white disabled:opacity-30 cursor-pointer"
+                          >
+                            <ArrowDown className="w-3 h-3 text-slate-600" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </section>
 
@@ -666,6 +841,79 @@ export function SettingsDrawer({
                 导入配置 JSON
               </button>
             </div>
+
+            {/* Collapsible WebDAV Cloud Sync */}
+            <div className="rounded-2xl border border-slate-200/75 bg-white/80 p-3 space-y-2.5">
+              <button
+                type="button"
+                onClick={() => setWebdavOpen((v) => !v)}
+                className="w-full flex items-center justify-between text-[12.5px] font-semibold text-slate-700 cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Cloud className="w-4 h-4 text-sky-500" />
+                  WebDAV 云同步（坚果云 / Nextcloud）
+                </span>
+                <ChevronDown
+                  className={`w-4 h-4 text-slate-400 transition-transform ${
+                    webdavOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {webdavOpen && (
+                <div className="space-y-2 pt-1">
+                  <input
+                    type="url"
+                    value={settings.webdav.url}
+                    onChange={(e) => updateWebDav({ url: e.target.value })}
+                    placeholder="WebDAV 文件地址（如 https://dav.jianguoyun.com/dav/lumina-tab/config.json）"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-[12px] outline-none focus:border-indigo-400"
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      value={settings.webdav.username}
+                      onChange={(e) => updateWebDav({ username: e.target.value })}
+                      placeholder="用户名 / 邮箱"
+                      className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-[12px] outline-none focus:border-indigo-400"
+                    />
+                    <input
+                      type="password"
+                      value={settings.webdav.password}
+                      onChange={(e) => updateWebDav({ password: e.target.value })}
+                      placeholder="应用专用密码"
+                      className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-[12px] outline-none focus:border-indigo-400"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      disabled={webdavBusy !== null}
+                      onClick={() => void handleWebDavUpload()}
+                      className="inline-flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-xl bg-indigo-600 text-white text-[12px] font-semibold hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      {webdavBusy === 'up' ? '上传中...' : '上传到云端'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={webdavBusy !== null}
+                      onClick={() => void handleWebDavDownload()}
+                      className="inline-flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 text-[12px] font-semibold hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      {webdavBusy === 'down' ? '拉取中...' : '从云端拉取'}
+                    </button>
+                  </div>
+                  {settings.webdav.lastSyncAt && (
+                    <div className="text-[11px] text-slate-400">
+                      上次同步：{new Date(settings.webdav.lastSyncAt).toLocaleString()}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
             {Object.keys(settings.bookmarkVisits).length > 0 && (
               <button
                 type="button"

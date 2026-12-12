@@ -61,8 +61,12 @@ export function TopBar({
   const addMenuRef = useRef<HTMLDivElement>(null);
   const searchFormRef = useRef<HTMLFormElement>(null);
 
-  const allSources = getAllSearchSources(settings.customSearchSources);
-  const activeEngine = getSearchEngineConfig(settings.searchEngine, settings.customSearchSources);
+  const allSources = getAllSearchSources(settings.customSearchSources, settings.searchSourceOrder);
+  const activeEngine = getSearchEngineConfig(
+    settings.searchEngine,
+    settings.customSearchSources,
+    settings.searchSourceOrder
+  );
   const videoEngines = allSources.filter((e) => e.group === 'video');
   const webEngines = allSources.filter((e) => e.group === 'web');
 
@@ -104,7 +108,11 @@ export function TopBar({
 
   return (
     <header className="sticky top-0 z-30 lumina-glass-topbar">
-      <div className="max-w-[1620px] mx-auto px-4 sm:px-6 h-[64px] flex items-center justify-between gap-3">
+      <div
+        className={`${
+          settings.canvasWidth === 'wide' ? 'max-w-none' : 'max-w-[1620px]'
+        } mx-auto px-4 sm:px-6 h-[64px] flex items-center justify-between gap-3`}
+      >
         {/* Left: Brand + Sidebar reopen */}
         <div className="flex items-center gap-2.5 shrink-0">
           {settings.sidebarCollapsed && (

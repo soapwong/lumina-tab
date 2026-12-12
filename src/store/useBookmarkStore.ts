@@ -47,7 +47,7 @@ interface BookmarkState {
   showToast: (message: string, tone?: ToastNotice['tone']) => void;
   clearToast: () => void;
 
-  addBookmark: (input: { parentId: string; title: string; url: string }) => Promise<void>;
+  addBookmark: (input: { parentId: string; title: string; url: string }) => Promise<string>;
   addFolder: (input: { parentId: string; title: string }) => Promise<void>;
   editNode: (id: string, changes: { title?: string; url?: string; newParentId?: string; oldParentId?: string }) => Promise<void>;
   moveNode: (id: string, destination: { parentId: string; index?: number }, toastLabel?: string) => Promise<void>;
@@ -131,9 +131,10 @@ export const useBookmarkStore = create<BookmarkState>((set, get) => ({
   clearToast: () => set({ toast: null }),
 
   addBookmark: async (input) => {
-    await createBookmarkNode(input);
+    const created = await createBookmarkNode(input);
     await get().loadTree();
     get().showToast(`已添加书签「${input.title}」`, 'success');
+    return created.id;
   },
 
   addFolder: async (input) => {

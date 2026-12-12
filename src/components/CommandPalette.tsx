@@ -24,10 +24,14 @@ export function CommandPalette({ searchIndex, allBookmarks }: CommandPaletteProp
   const inputRef = useRef<HTMLInputElement>(null);
 
   const allSources = useMemo(
-    () => getAllSearchSources(settings.customSearchSources),
-    [settings.customSearchSources]
+    () => getAllSearchSources(settings.customSearchSources, settings.searchSourceOrder),
+    [settings.customSearchSources, settings.searchSourceOrder]
   );
-  const activeEngine = getSearchEngineConfig(settings.searchEngine, settings.customSearchSources);
+  const activeEngine = getSearchEngineConfig(
+    settings.searchEngine,
+    settings.customSearchSources,
+    settings.searchSourceOrder
+  );
 
   const results = useMemo(() => {
     if (!query.trim()) {

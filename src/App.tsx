@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowUpRight,
   CheckSquare,
+  Clock,
   FolderInput,
   FolderPlus,
   Globe,
@@ -112,8 +113,11 @@ export default function App() {
     return [...data.allBookmarks, ...extBms];
   }, [data.allBookmarks, settings.externalBookmarkImport]);
 
-  // Build pinyin-ready search index across native + external bookmarks
-  const searchIndex = useMemo(() => buildSearchIndex(mergedAllBookmarks), [mergedAllBookmarks]);
+  // Build pinyin-ready search index across native + external bookmarks (including local notes)
+  const searchIndex = useMemo(
+    () => buildSearchIndex(mergedAllBookmarks, settings.bookmarkMeta),
+    [mergedAllBookmarks, settings.bookmarkMeta]
+  );
 
   const inlineSearchResults = useMemo(() => {
     if (!inlineSearch.trim()) return [];
@@ -214,6 +218,14 @@ export default function App() {
       .map(({ item, count }) => ({ item, count }));
   }, [data.allBookmarks, settings.bookmarkVisits]);
 
+  const recentBookmarks = useMemo(() => {
+    return data.allBookmarks
+      .map((item, idx) => ({ item, idx }))
+      .sort((a, b) => (b.item.dateAdded ?? 0) - (a.item.dateAdded ?? 0) || b.idx - a.idx)
+      .slice(0, 24)
+      .map((x) => x.item);
+  }, [data.allBookmarks]);
+
   const primaryRootId = data.roots[0]?.id ?? '1';
 
   useEffect(() => {
@@ -224,7 +236,13 @@ export default function App() {
 
   // Ensure focused category still exists
   useEffect(() => {
-    if (!focusedCategoryId || focusedCategoryId === '__starred__') return;
+    if (
+      !focusedCategoryId ||
+      focusedCategoryId === '__starred__' ||
+      focusedCategoryId === '__recent__'
+    ) {
+      return;
+    }
     if (!mergedCategories.some((c) => c.id === focusedCategoryId)) {
       setFocusedCategoryId(null);
     }
@@ -275,11 +293,33 @@ export default function App() {
     setContextMenu({ kind: 'subgroup', subGroup, x: e.clientX, y: e.clientY });
   }, []);
 
+  const handleOpenAllBookmarks = useCallback(
+    (bookmarks: BookmarkItem[], label: string) => {
+      if (bookmarks.length === 0) return;
+      if (
+        bookmarks.length > 8 &&
+        !window.confirm(`确定要一次性在新标签页打开「${label}」里的全部 ${bookmarks.length} 个网页吗？`)
+      ) {
+        return;
+      }
+      bookmarks.forEach((bm) => {
+        recordBookmarkVisit(bm.id);
+        if (typeof chrome !== 'undefined' && chrome.tabs?.create) {
+          chrome.tabs.create({ url: bm.url, active: false });
+        } else {
+          window.open(bm.url, '_blank', 'noopener,noreferrer');
+        }
+      });
+      showToast(`已在新标签页打开 ${bookmarks.length} 个书签`, 'success');
+    },
+    [recordBookmarkVisit, showToast]
+  );
+
   const handleSelectCategory = useCallback(
     (categoryId: string, focusOnly = false) => {
       setInlineSearch('');
-      if (categoryId === '__starred__') {
-        setFocusedCategoryId('__starred__');
+      if (categoryId === '__starred__' || categoryId === '__recent__') {
+        setFocusedCategoryId(categoryId);
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
       }
@@ -315,15 +355,19 @@ export default function App() {
 
   const visibleCategories = useMemo(() => {
     if (focusedCategoryId === null) return mergedCategories;
-    if (focusedCategoryId === '__starred__') return [];
+    if (focusedCategoryId === '__starred__' || focusedCategoryId === '__recent__') return [];
     return mergedCategories.filter((c) => c.id === focusedCategoryId);
   }, [mergedCategories, focusedCategoryId]);
 
   const allSearchSources = useMemo(
-    () => getAllSearchSources(settings.customSearchSources),
-    [settings.customSearchSources]
+    () => getAllSearchSources(settings.customSearchSources, settings.searchSourceOrder),
+    [settings.customSearchSources, settings.searchSourceOrder]
   );
-  const activeEngine = getSearchEngineConfig(settings.searchEngine, settings.customSearchSources);
+  const activeEngine = getSearchEngineConfig(
+    settings.searchEngine,
+    settings.customSearchSources,
+    settings.searchSourceOrder
+  );
 
   const isSearching = inlineSearch.trim().length > 0;
 
@@ -397,12 +441,17 @@ export default function App() {
       />
 
       {/* Main Content Shell */}
-      <div className="flex-1 w-full max-w-[1620px] mx-auto px-4 sm:px-6 pt-5 pb-16 flex items-start gap-6">
+      <div
+        className={`flex-1 w-full ${
+          settings.canvasWidth === 'wide' ? 'max-w-none' : 'max-w-[1620px]'
+        } mx-auto px-4 sm:px-6 pt-5 pb-16 flex items-start gap-6`}
+      >
         {/* Left Category Navigation Sidebar */}
         <SidebarNav
           categories={mergedCategories}
           totalBookmarks={mergedAllBookmarks.length}
           starredCount={starredBookmarks.length}
+          recentCount={recentBookmarks.length}
           onSelectAll={() => {
             setInlineSearch('');
             setFocusedCategoryId(null);
@@ -632,6 +681,38 @@ export default function App() {
                     </p>
                   )}
                 </section>
+              ) : focusedCategoryId === '__recent__' ? (
+                <section className="lumina-section rounded-[22px] p-5 space-y-4 animate-lumina-fade">
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-8 h-8 rounded-xl bg-sky-50 border border-sky-200/80 flex items-center justify-center">
+                      <Clock className="w-4 h-4 text-sky-500" />
+                    </span>
+                    <h2 className="text-[16px] font-bold" style={{ color: 'var(--text-primary)' }}>
+                      最近收藏
+                    </h2>
+                    <span className="text-[12px] font-semibold px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 tabular-nums">
+                      {recentBookmarks.length}
+                    </span>
+                  </div>
+                  {recentBookmarks.length > 0 ? (
+                    <div className={gridClass}>
+                      {recentBookmarks.map((bm) => (
+                        <BookmarkCard
+                          key={bm.id}
+                          bookmark={bm}
+                          density={settings.density}
+                          openInNewTab={settings.openInNewTab}
+                          onContextMenu={handleBookmarkContextMenu}
+                          onOpenMenuButton={handleBookmarkContextMenu}
+                        />
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="py-10 text-center text-[13.5px]" style={{ color: 'var(--text-muted)' }}>
+                      暂无近期收藏的书签。
+                    </p>
+                  )}
+                </section>
               ) : (
                 <>
                   {/* Minimalist Clock Banner (pure clock + date + hotkey hint, only in Overview mode) */}
@@ -660,7 +741,13 @@ export default function App() {
 
                   {/* Hierarchical Category Sections */}
                   {visibleCategories.length > 0 ? (
-                    <div className="space-y-5">
+                    <div
+                      className={
+                        settings.categoryColumns === 2 && visibleCategories.length > 1
+                          ? 'grid grid-cols-1 xl:grid-cols-2 gap-5 items-start'
+                          : 'space-y-5'
+                      }
+                    >
                       {visibleCategories.map((cat) => (
                         <CategorySection
                           key={cat.id}
@@ -680,6 +767,7 @@ export default function App() {
                               heading: '新建小类子分组',
                             })
                           }
+                          onOpenAllBookmarks={handleOpenAllBookmarks}
                         />
                       ))}
                     </div>
@@ -783,6 +871,7 @@ export default function App() {
         onDeleteFolder={(id, title, count) =>
           setModal({ kind: 'confirm-delete', id, title, isFolder: true, count })
         }
+        onOpenAllInFolder={handleOpenAllBookmarks}
       />
 
       {/* CRUD / Customize / Confirm Modal */}

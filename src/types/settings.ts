@@ -50,14 +50,30 @@ export interface CategoryCustomMeta {
   accent?: AccentColorKey;
 }
 
+export interface BookmarkCustomMeta {
+  note?: string;
+  emoji?: string;
+  badgeColor?: AccentColorKey;
+}
+
+export interface WebDavConfig {
+  url: string;
+  username: string;
+  password: string;
+  lastSyncAt?: number;
+}
+
 export interface UserSettings {
   theme: ThemeId;
   subCategoryViewMode: SubCategoryViewMode;
   categoryViewOverrides: Record<string, SubCategoryViewMode>;
   density: CardDensity;
+  categoryColumns: 1 | 2;
+  canvasWidth: 'normal' | 'wide';
   openInNewTab: boolean;
   searchEngine: SearchEngineId;
   customSearchSources: CustomSearchSource[];
+  searchSourceOrder: string[];
   searchHistory: string[];
   enableSearchHistory: boolean;
   sidebarCollapsed: boolean;
@@ -68,6 +84,8 @@ export interface UserSettings {
   enableNumberHotkeys: boolean;
   externalBookmarkImport: ExternalBookmarkImport | null;
   bookmarkVisits: Record<string, BookmarkVisitStat>;
+  bookmarkMeta: Record<string, BookmarkCustomMeta>;
+  webdav: WebDavConfig;
   hiddenRootIds: string[];
   hiddenFolderIds: string[];
   collapsedCategoryIds: string[];
@@ -84,9 +102,12 @@ export const DEFAULT_SETTINGS: UserSettings = {
   subCategoryViewMode: 'tiled',
   categoryViewOverrides: {},
   density: 'comfortable',
+  categoryColumns: 1,
+  canvasWidth: 'normal',
   openInNewTab: false,
   searchEngine: 'bilibili',
   customSearchSources: [],
+  searchSourceOrder: [],
   searchHistory: [],
   enableSearchHistory: true,
   sidebarCollapsed: false,
@@ -97,6 +118,8 @@ export const DEFAULT_SETTINGS: UserSettings = {
   enableNumberHotkeys: true,
   externalBookmarkImport: null,
   bookmarkVisits: {},
+  bookmarkMeta: {},
+  webdav: { url: '', username: '', password: '' },
   hiddenRootIds: [],
   hiddenFolderIds: [],
   collapsedCategoryIds: [],
@@ -203,16 +226,28 @@ export const SEARCH_ENGINES: SearchEngineConfig[] = [
 ];
 
 export function getAllSearchSources(
-  customSources: CustomSearchSource[] = []
+  customSources: CustomSearchSource[] = [],
+  order: string[] = []
 ): SearchEngineConfig[] {
-  return [...SEARCH_ENGINES, ...customSources];
+  const combined = [...SEARCH_ENGINES, ...customSources];
+  if (!order || order.length === 0) return combined;
+  const rankMap = new Map(order.map((id, idx) => [id, idx]));
+  return combined
+    .map((item, originalIdx) => ({
+      item,
+      rank: rankMap.get(item.id) ?? Number.MAX_SAFE_INTEGER,
+      originalIdx,
+    }))
+    .sort((a, b) => a.rank - b.rank || a.originalIdx - b.originalIdx)
+    .map((x) => x.item);
 }
 
 export function getSearchEngineConfig(
   id: SearchEngineId,
-  customSources: CustomSearchSource[] = []
+  customSources: CustomSearchSource[] = [],
+  order: string[] = []
 ): SearchEngineConfig {
-  const all = getAllSearchSources(customSources);
+  const all = getAllSearchSources(customSources, order);
   return all.find((e) => e.id === id) ?? SEARCH_ENGINES[0];
 }
 

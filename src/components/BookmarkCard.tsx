@@ -32,6 +32,7 @@ export function BookmarkCard({
   const selectedBookmarkIds = useBookmarkStore((s) => s.selectedBookmarkIds);
   const toggleSelectBookmark = useBookmarkStore((s) => s.toggleSelectBookmark);
   const starredIds = useSettingsStore((s) => s.settings.starredBookmarkIds);
+  const customMeta = useSettingsStore((s) => s.settings.bookmarkMeta[bookmark.id]);
   const toggleStarBookmark = useSettingsStore((s) => s.toggleStarBookmark);
   const recordBookmarkVisit = useSettingsStore((s) => s.recordBookmarkVisit);
 
@@ -146,7 +147,14 @@ export function BookmarkCard({
             style={{ backgroundColor: 'var(--accent)' }}
           />
         )}
-        <FaviconAvatar url={bookmark.url} title={bookmark.title} domain={bookmark.domain} size="sm" />
+        <FaviconAvatar
+          url={bookmark.url}
+          title={bookmark.title}
+          domain={bookmark.domain}
+          size="sm"
+          customEmoji={customMeta?.emoji}
+          customBadgeColor={customMeta?.badgeColor}
+        />
         <span
           className="text-[13px] font-medium truncate leading-tight"
           style={{ color: 'var(--text-primary)' }}
@@ -196,7 +204,7 @@ export function BookmarkCard({
         if (isExternal) return;
         onContextMenu(e, bookmark);
       }}
-      title={`${bookmark.title}\n${bookmark.url}`}
+      title={[bookmark.title, customMeta?.note, bookmark.url].filter(Boolean).join('\n')}
       className={`lumina-card group relative flex items-center min-w-0 no-underline cursor-pointer ${paddingClass} ${
         isBeingDragged ? 'opacity-40 scale-[0.97]' : ''
       } ${isSelected ? 'ring-2 ring-indigo-500 bg-indigo-50/60' : ''}`}
@@ -220,6 +228,8 @@ export function BookmarkCard({
         title={bookmark.title}
         domain={bookmark.domain}
         size={avatarSize}
+        customEmoji={customMeta?.emoji}
+        customBadgeColor={customMeta?.badgeColor}
       />
 
       <div className="min-w-0 flex-1 pr-1">
@@ -240,7 +250,15 @@ export function BookmarkCard({
             className="text-[11.5px] truncate mt-0.5 leading-tight"
             style={{ color: 'var(--text-muted)' }}
           >
-            {bookmark.domain}
+            {customMeta?.note ? (
+              <>
+                <span style={{ color: 'var(--accent)', opacity: 0.85 }}>{customMeta.note}</span>
+                <span className="mx-1 opacity-55">·</span>
+                <span>{bookmark.domain}</span>
+              </>
+            ) : (
+              bookmark.domain
+            )}
           </div>
         )}
       </div>

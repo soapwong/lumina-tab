@@ -32,6 +32,7 @@ interface ContextMenuProps {
   onCustomizeCategory: (category: CategoryNode) => void;
   onHideFolder: (id: string, title: string) => void;
   onDeleteFolder: (id: string, title: string, count: number) => void;
+  onOpenAllInFolder: (bookmarks: BookmarkItem[], label: string) => void;
 }
 
 export function ContextMenu({
@@ -49,6 +50,7 @@ export function ContextMenu({
   onCustomizeCategory,
   onHideFolder,
   onDeleteFolder,
+  onOpenAllInFolder,
 }: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: 0, top: 0 });
@@ -170,6 +172,25 @@ export function ContextMenu({
 
       {target.kind === 'category' && (
         <>
+          {target.category.totalBookmarks > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                const all = [
+                  ...target.category.directBookmarks,
+                  ...target.category.subGroups.flatMap((sg) => sg.bookmarks),
+                ];
+                onOpenAllInFolder(all, target.category.title);
+                onClose();
+              }}
+              className={itemClass}
+              style={{ color: 'var(--text-primary)' }}
+            >
+              <ExternalLink className="w-4 h-4 text-emerald-500" />
+              <span>打开全部网页 ({target.category.totalBookmarks})</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => {
@@ -259,6 +280,21 @@ export function ContextMenu({
 
       {target.kind === 'subgroup' && (
         <>
+          {target.subGroup.bookmarks.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenAllInFolder(target.subGroup.bookmarks, target.subGroup.displayTitle);
+                onClose();
+              }}
+              className={itemClass}
+              style={{ color: 'var(--text-primary)' }}
+            >
+              <ExternalLink className="w-4 h-4 text-emerald-500" />
+              <span>打开全部网页 ({target.subGroup.bookmarks.length})</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => {

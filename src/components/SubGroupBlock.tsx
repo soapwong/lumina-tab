@@ -1,5 +1,5 @@
 import { useState, type DragEvent, type MouseEvent } from 'react';
-import { ChevronRight, Folder, MoreHorizontal, Plus } from 'lucide-react';
+import { ChevronRight, ExternalLink, Folder, MoreHorizontal, Plus } from 'lucide-react';
 import type { BookmarkItem, SubGroupNode } from '../types/bookmark';
 import type { CardDensity } from '../types/settings';
 import { useBookmarkStore } from '../store/useBookmarkStore';
@@ -13,6 +13,7 @@ interface SubGroupBlockProps {
   onBookmarkContextMenu: (e: MouseEvent, bookmark: BookmarkItem) => void;
   onSubGroupContextMenu: (e: MouseEvent, subGroup: SubGroupNode) => void;
   onAddBookmark: (folderId: string) => void;
+  onOpenAllBookmarks: (bookmarks: BookmarkItem[], label: string) => void;
 }
 
 export function SubGroupBlock({
@@ -23,6 +24,7 @@ export function SubGroupBlock({
   onBookmarkContextMenu,
   onSubGroupContextMenu,
   onAddBookmark,
+  onOpenAllBookmarks,
 }: SubGroupBlockProps) {
   const dragPayload = useBookmarkStore((s) => s.dragPayload);
   const setDragPayload = useBookmarkStore((s) => s.setDragPayload);
@@ -121,6 +123,18 @@ export function SubGroupBlock({
         </div>
 
         <div className="flex items-center gap-1 opacity-0 group-hover/sub:opacity-100 focus-within:opacity-100 transition-opacity">
+          {subGroup.bookmarks.length > 0 && (
+            <button
+              type="button"
+              onClick={() => onOpenAllBookmarks(subGroup.bookmarks, subGroup.displayTitle)}
+              title={`打开「${subGroup.title}」全部 ${subGroup.bookmarks.length} 个网页`}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11.5px] font-medium hover:bg-black/[0.05] transition-colors cursor-pointer"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <ExternalLink className="w-3 h-3" />
+              打开全部
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onAddBookmark(subGroup.id)}

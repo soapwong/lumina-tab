@@ -2,6 +2,7 @@ import { useState, type DragEvent } from 'react';
 import {
   ChevronsDownUp,
   ChevronsUpDown,
+  Clock,
   FolderPlus,
   Layers,
   PanelLeftClose,
@@ -18,6 +19,7 @@ interface SidebarNavProps {
   categories: CategoryNode[];
   totalBookmarks: number;
   starredCount: number;
+  recentCount: number;
   onSelectAll: () => void;
   onSelectCategory: (categoryId: string, focusOnly?: boolean) => void;
   onAddCategory: () => void;
@@ -27,6 +29,7 @@ export function SidebarNav({
   categories,
   totalBookmarks,
   starredCount,
+  recentCount,
   onSelectAll,
   onSelectCategory,
   onAddCategory,
@@ -155,6 +158,31 @@ export function SidebarNav({
             </span>
             <span className="text-[11px] font-semibold opacity-75 tabular-nums">
               {starredCount}
+            </span>
+          </button>
+        )}
+
+        {recentCount > 0 && (
+          <button
+            type="button"
+            onClick={() => onSelectCategory('__recent__', true)}
+            className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-[13px] font-medium transition-all cursor-pointer ${
+              focusedCategoryId === '__recent__'
+                ? 'bg-sky-50 text-sky-700 shadow-xs'
+                : 'hover:bg-black/[0.04]'
+            }`}
+            style={
+              focusedCategoryId === '__recent__'
+                ? undefined
+                : { color: 'var(--text-secondary)' }
+            }
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <Clock className="w-4 h-4 shrink-0 text-sky-500" />
+              <span className="truncate">最近收藏</span>
+            </span>
+            <span className="text-[11px] font-semibold opacity-75 tabular-nums">
+              {recentCount}
             </span>
           </button>
         )}
