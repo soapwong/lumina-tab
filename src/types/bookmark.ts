@@ -74,7 +74,7 @@ export interface NormalizedBookmarkData {
 }
 
 export interface DragPayload {
-  kind: 'bookmark' | 'category';
+  kind: 'bookmark' | 'category' | 'starred';
   id: string;
   parentId: string;
   index: number;
@@ -85,5 +85,17 @@ export interface ExternalBookmarkImport {
   fileName: string;
   importedAt: number;
   categories: CategoryNode[];
-  bookmarks: BookmarkItem[];
+  /** Legacy v1.3.0 field; derived in memory in v1.4.0 to cut storage size in half */
+  bookmarks?: BookmarkItem[];
+}
+
+export function flattenExternalCategories(categories: CategoryNode[]): BookmarkItem[] {
+  const result: BookmarkItem[] = [];
+  for (const cat of categories) {
+    result.push(...cat.directBookmarks);
+    for (const sg of cat.subGroups) {
+      result.push(...sg.bookmarks);
+    }
+  }
+  return result;
 }

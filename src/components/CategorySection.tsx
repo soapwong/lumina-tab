@@ -1,4 +1,4 @@
-import { useEffect, useState, type DragEvent, type MouseEvent } from 'react';
+import { memo, useEffect, useRef, useState, type DragEvent, type MouseEvent } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -46,6 +46,7 @@ interface CategorySectionProps {
   category: CategoryNode;
   density: CardDensity;
   openInNewTab: boolean;
+  compactHeader?: boolean;
   onBookmarkContextMenu: (e: MouseEvent, bookmark: BookmarkItem) => void;
   onCategoryContextMenu: (e: MouseEvent, category: CategoryNode) => void;
   onSubGroupContextMenu: (e: MouseEvent, subGroup: SubGroupNode) => void;
@@ -54,10 +55,11 @@ interface CategorySectionProps {
   onOpenAllBookmarks: (bookmarks: BookmarkItem[], label: string) => void;
 }
 
-export function CategorySection({
+export const CategorySection = memo(function CategorySection({
   category,
   density,
   openInNewTab,
+  compactHeader = false,
   onBookmarkContextMenu,
   onCategoryContextMenu,
   onSubGroupContextMenu,
@@ -65,30 +67,35 @@ export function CategorySection({
   onAddSubFolder,
   onOpenAllBookmarks,
 }: CategorySectionProps) {
-  const settings = useSettingsStore((s) => s.settings);
+  const isExternalCategory = category.rootId === '__external__';
+
+  // Narrow atomic selectors — clicking bookmarks or editing other categories won't re-render this section!
+  const customMeta = useSettingsStore((s) => s.settings.categoryMeta[category.id]);
+  const isCollapsed = useSettingsStore((s) =>
+    s.settings.collapsedCategoryIds.includes(category.id)
+  );
+  const effectiveViewMode: SubCategoryViewMode = useSettingsStore(
+    (s) => s.settings.categoryViewOverrides[category.id] ?? s.settings.subCategoryViewMode
+  );
   const toggleCollapseCategory = useSettingsStore((s) => s.toggleCollapseCategory);
   const toggleCategorySubView = useSettingsStore((s) => s.toggleCategorySubView);
 
-  const dragPayload = useBookmarkStore((s) => s.dragPayload);
+  const isBeingDragged = useBookmarkStore(
+    (s) => s.dragPayload?.kind === 'category' && s.dragPayload.id === category.id
+  );
   const setDragPayload = useBookmarkStore((s) => s.setDragPayload);
   const moveNode = useBookmarkStore((s) => s.moveNode);
 
-  const customMeta = settings.categoryMeta[category.id];
   const accentKey = getCategoryAccentKey(category.id, customMeta?.accent);
   const accent = ACCENT_PALETTE[accentKey];
-
-  const isCollapsed = settings.collapsedCategoryIds.includes(category.id);
   const hasSubGroups = category.subGroups.length > 0;
-  const effectiveViewMode: SubCategoryViewMode =
-    settings.categoryViewOverrides[category.id] ?? settings.subCategoryViewMode;
 
-  // Active tab state when effectiveViewMode === 'tabs'
   const [activeTabId, setActiveTabId] = useState<string>('__all__');
   const [dragOverSection, setDragOverSection] = useState(false);
   const [categoryDropEdge, setCategoryDropEdge] = useState<'before' | 'after' | null>(null);
   const [dragOverTabId, setDragOverTabId] = useState<string | null>(null);
+  const tabBarRef = useRef<HTMLDivElement>(null);
 
-  // Ensure activeTabId remains valid when subgroups change
   useEffect(() => {
     if (activeTabId === '__all__' || activeTabId === '__direct__') return;
     const stillExists = category.subGroups.some((sg) => sg.id === activeTabId);
@@ -97,6 +104,20 @@ export function CategorySection({
     }
   }, [activeTabId, category.subGroups]);
 
+  // Native non-passive wheel listener eliminates React's passive event console error
+  useEffect(() => {
+    const el = tabBarRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (el.scrollWidth > el.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+        el.scrollLeft += e.deltaY;
+      }
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [effectiveViewMode, hasSubGroups, isCollapsed]);
+
   const gridClass =
     density === 'compact'
       ? 'bookmark-grid-compact'
@@ -104,7 +125,6 @@ export function CategorySection({
         ? 'bookmark-grid-spacious'
         : 'bookmark-grid-comfortable';
 
-  // Target folder when clicking "+ 添加" in section header
   const defaultAddFolderId =
     effectiveViewMode === 'tabs' &&
     activeTabId !== '__all__' &&
@@ -112,8 +132,8 @@ export function CategorySection({
       ? activeTabId
       : category.id;
 
-  // Dragging entire category to reorder top-level categories
   const handleCategoryDragStart = (e: DragEvent<HTMLDivElement>) => {
+    if (isExternalCategory) return;
     e.stopPropagation();
     const payload = {
       kind: 'category' as const,
@@ -128,6 +148,8 @@ export function CategorySection({
   };
 
   const handleSectionDragOver = (e: DragEvent<HTMLElement>) => {
+    if (isExternalCategory) return;
+    const dragPayload = useBookmarkStore.getState().dragPayload;
     if (!dragPayload) return;
     if (dragPayload.kind === 'category' && dragPayload.id !== category.id) {
       e.preventDefault();
@@ -152,15 +174,17 @@ export function CategorySection({
   };
 
   const handleSectionDrop = (e: DragEvent<HTMLElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
     const edge = categoryDropEdge;
     setDragOverSection(false);
     setCategoryDropEdge(null);
+    if (isExternalCategory) return;
 
+    const dragPayload = useBookmarkStore.getState().dragPayload;
     if (!dragPayload) return;
 
     if (dragPayload.kind === 'category' && dragPayload.id !== category.id) {
+      e.preventDefault();
+      e.stopPropagation();
       const targetIndex = edge === 'before' ? category.index : category.index + 1;
       const sameParent = dragPayload.parentId === category.parentId;
       if (sameParent && (targetIndex === dragPayload.index || targetIndex === dragPayload.index + 1)) {
@@ -178,6 +202,8 @@ export function CategorySection({
     }
 
     if (dragPayload.kind === 'bookmark') {
+      e.preventDefault();
+      e.stopPropagation();
       const movingId = dragPayload.id;
       const movingTitle = dragPayload.title;
       setDragPayload(null);
@@ -190,18 +216,19 @@ export function CategorySection({
   };
 
   const handleTabDrop = (e: DragEvent<HTMLButtonElement>, targetFolderId: string, label: string) => {
-    e.preventDefault();
-    e.stopPropagation();
     setDragOverTabId(null);
     setDragOverSection(false);
+    if (isExternalCategory) return;
+    const dragPayload = useBookmarkStore.getState().dragPayload;
     if (!dragPayload || dragPayload.kind !== 'bookmark') return;
+    e.preventDefault();
+    e.stopPropagation();
     const movingId = dragPayload.id;
     const movingTitle = dragPayload.title;
     setDragPayload(null);
     void moveNode(movingId, { parentId: targetFolderId }, `已移入「${label}」：${movingTitle}`);
   };
 
-  const isExternalCategory = category.rootId === '__external__';
   const activeSubGroup = category.subGroups.find((sg) => sg.id === activeTabId);
   const allTabBookmarks: BookmarkItem[] = [
     ...category.directBookmarks,
@@ -215,11 +242,10 @@ export function CategorySection({
       onDragOver={handleSectionDragOver}
       onDragLeave={handleSectionDragLeave}
       onDrop={handleSectionDrop}
-      className={`lumina-section relative rounded-[22px] px-5 py-4.5 transition-all duration-200 scroll-mt-24 ${
+      className={`lumina-section lumina-section-virtual relative rounded-[22px] px-5 py-4.5 transition-all duration-200 scroll-mt-24 ${
         dragOverSection ? 'ring-2 ring-indigo-400/60' : ''
-      } ${dragPayload?.kind === 'category' && dragPayload.id === category.id ? 'opacity-50' : ''}`}
+      } ${isBeingDragged ? 'opacity-50' : ''}`}
     >
-      {/* Top/Bottom insertion bar when dragging categories */}
       {categoryDropEdge === 'before' && (
         <div
           className="pointer-events-none absolute -top-2 left-4 right-4 h-[3px] rounded-full shadow-sm"
@@ -233,41 +259,27 @@ export function CategorySection({
         />
       )}
 
-      {/* Category Header */}
+      {/* Single-Row Category Header */}
       <div
         onContextMenu={(e) => {
           if (!isExternalCategory) onCategoryContextMenu(e, category);
         }}
-        className="group/cat flex flex-wrap items-center justify-between gap-3 select-none"
+        className="group/cat flex items-center justify-between gap-2 select-none"
       >
-        <div className="flex items-center gap-2.5 min-w-0">
-          {/* Drag handle for reordering categories */}
-          {category.totalBookmarks > 0 && (
-            <button
-              type="button"
-              onClick={() => onOpenAllBookmarks(allTabBookmarks, category.title)}
-              title={`新标签页打开「${category.title}」全部 ${category.totalBookmarks} 个书签`}
-              className="p-1.5 rounded-xl hover:bg-black/[0.05] transition-colors cursor-pointer opacity-60 group-hover/cat:opacity-100"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-            </button>
-          )}
-
+        <div className="flex items-center gap-2 min-w-0 flex-1">
           {!isExternalCategory && (
             <div
               draggable
               onDragStart={handleCategoryDragStart}
               onDragEnd={() => setDragPayload(null)}
               title="按住拖拽调整大类排序"
-              className="p-1 -ml-1.5 rounded-lg cursor-grab active:cursor-grabbing opacity-30 group-hover/cat:opacity-80 hover:bg-black/[0.04] transition-opacity"
+              className="p-1 -ml-1.5 rounded-lg cursor-grab active:cursor-grabbing opacity-30 group-hover/cat:opacity-80 hover:bg-black/[0.04] transition-opacity shrink-0"
               style={{ color: 'var(--text-muted)' }}
             >
               <GripVertical className="w-4 h-4" />
             </div>
           )}
 
-          {/* Category icon / Emoji badge */}
           <button
             type="button"
             onClick={() => toggleCollapseCategory(category.id)}
@@ -295,7 +307,7 @@ export function CategorySection({
             className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
           >
             <h2
-              className="text-[16px] font-bold tracking-tight truncate"
+              className="text-[15.5px] font-bold tracking-tight truncate"
               style={{ color: 'var(--text-primary)' }}
             >
               {category.title}
@@ -309,7 +321,7 @@ export function CategorySection({
             >
               {category.totalBookmarks}
             </span>
-            {category.rootId !== '1' && (
+            {category.rootId !== '1' && !compactHeader && (
               <span
                 className="hidden sm:inline-flex text-[11px] font-medium px-2 py-0.5 rounded-full shrink-0"
                 style={{
@@ -320,28 +332,39 @@ export function CategorySection({
                 {category.rootTitle}
               </span>
             )}
+            {isExternalCategory && compactHeader && (
+              <span
+                className="inline-flex text-[10.5px] font-medium px-1.5 py-0.5 rounded-full shrink-0"
+                style={{
+                  backgroundColor: 'var(--surface-pill)',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                外部
+              </span>
+            )}
           </button>
         </div>
 
-        {/* Right Controls */}
-        <div className="flex items-center gap-1.5">
-          {/* Per-category Tiled <-> Tabs switch when subGroups exist */}
+        {/* Right Controls — Clean single row (icon-only view toggle prevents 1280px Bento wrap!) */}
+        <div className="flex items-center gap-1 shrink-0">
           {hasSubGroups && !isCollapsed && (
             <div
-              className="inline-flex items-center p-0.5 rounded-xl border text-[11.5px]"
+              className="inline-flex items-center p-0.5 rounded-xl border"
               style={{
                 backgroundColor: 'var(--surface-pill)',
                 borderColor: 'var(--border-subtle)',
               }}
-              title="切换此大类下小类的展示方式"
             >
               <button
                 type="button"
                 onClick={() => {
                   if (effectiveViewMode !== 'tiled') toggleCategorySubView(category.id);
                 }}
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded-[9px] font-medium transition-all cursor-pointer ${
-                  effectiveViewMode === 'tiled' ? 'shadow-xs' : 'opacity-65 hover:opacity-100'
+                aria-label="全景平铺视图"
+                title="全景平铺"
+                className={`inline-flex items-center justify-center p-1.5 rounded-[9px] transition-all cursor-pointer ${
+                  effectiveViewMode === 'tiled' ? 'shadow-xs' : 'opacity-60 hover:opacity-100'
                 }`}
                 style={
                   effectiveViewMode === 'tiled'
@@ -352,16 +375,17 @@ export function CategorySection({
                     : { color: 'var(--text-secondary)' }
                 }
               >
-                <LayoutGrid className="w-3 h-3" />
-                <span className="hidden sm:inline">平铺</span>
+                <LayoutGrid className="w-3.5 h-3.5" />
               </button>
               <button
                 type="button"
                 onClick={() => {
                   if (effectiveViewMode !== 'tabs') toggleCategorySubView(category.id);
                 }}
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded-[9px] font-medium transition-all cursor-pointer ${
-                  effectiveViewMode === 'tabs' ? 'shadow-xs' : 'opacity-65 hover:opacity-100'
+                aria-label="标签页视图"
+                title="标签页切换"
+                className={`inline-flex items-center justify-center p-1.5 rounded-[9px] transition-all cursor-pointer ${
+                  effectiveViewMode === 'tabs' ? 'shadow-xs' : 'opacity-60 hover:opacity-100'
                 }`}
                 style={
                   effectiveViewMode === 'tabs'
@@ -372,8 +396,7 @@ export function CategorySection({
                     : { color: 'var(--text-secondary)' }
                 }
               >
-                <PanelTop className="w-3 h-3" />
-                <span className="hidden sm:inline">标签</span>
+                <PanelTop className="w-3.5 h-3.5" />
               </button>
             </div>
           )}
@@ -382,6 +405,7 @@ export function CategorySection({
             <button
               type="button"
               onClick={() => onOpenAllBookmarks(allTabBookmarks, category.title)}
+              aria-label={`打开「${category.title}」全部网页`}
               title={`新标签页打开「${category.title}」全部 ${category.totalBookmarks} 个书签`}
               className="p-1.5 rounded-xl hover:bg-black/[0.05] transition-colors cursor-pointer opacity-60 group-hover/cat:opacity-100"
               style={{ color: 'var(--text-secondary)' }}
@@ -395,17 +419,19 @@ export function CategorySection({
               <button
                 type="button"
                 onClick={() => onAddBookmark(defaultAddFolderId)}
+                aria-label={`添加书签到「${category.title}」`}
                 title="添加书签到此大类"
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[12px] font-medium hover:bg-black/[0.045] transition-colors cursor-pointer opacity-75 group-hover/cat:opacity-100"
+                className="inline-flex items-center gap-1 p-1.5 rounded-xl text-[12px] font-medium hover:bg-black/[0.045] transition-colors cursor-pointer opacity-75 group-hover/cat:opacity-100"
                 style={{ color: 'var(--text-secondary)' }}
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span className="hidden md:inline">添加</span>
+                {!compactHeader && <span className="hidden xl:inline pr-0.5">添加</span>}
               </button>
 
               <button
                 type="button"
                 onClick={(e) => onCategoryContextMenu(e, category)}
+                aria-label="大类设置"
                 title="大类设置（新建小类 / 图标配色 / 重命名 / 隐藏 / 删除）"
                 className="p-1.5 rounded-xl hover:bg-black/[0.05] transition-colors cursor-pointer"
                 style={{ color: 'var(--text-muted)' }}
@@ -418,6 +444,7 @@ export function CategorySection({
           <button
             type="button"
             onClick={() => toggleCollapseCategory(category.id)}
+            aria-label={isCollapsed ? '展开大类' : '收起大类'}
             title={isCollapsed ? '展开大类' : '收起大类'}
             className="p-1.5 rounded-xl hover:bg-black/[0.05] transition-colors cursor-pointer"
             style={{ color: 'var(--text-muted)' }}
@@ -434,7 +461,6 @@ export function CategorySection({
       {/* Category Content */}
       {!isCollapsed && (
         <div className="mt-4">
-          {/* Case 1: Category has no subgroups — just render direct bookmarks */}
           {!hasSubGroups ? (
             category.directBookmarks.length > 0 ? (
               <div className={gridClass}>
@@ -444,13 +470,17 @@ export function CategorySection({
                     bookmark={bm}
                     density={density}
                     openInNewTab={openInNewTab}
+                    dragContext={isExternalCategory ? 'readonly' : 'native'}
                     onContextMenu={onBookmarkContextMenu}
                     onOpenMenuButton={onBookmarkContextMenu}
                   />
                 ))}
               </div>
-            ) : (
-              <div className="flex flex-wrap items-center justify-center gap-3 py-5 px-4 rounded-2xl border border-dashed text-[12.5px]" style={{ borderColor: 'var(--border-strong)', color: 'var(--text-muted)' }}>
+            ) : !isExternalCategory ? (
+              <div
+                className="flex flex-wrap items-center justify-center gap-3 py-5 px-4 rounded-2xl border border-dashed text-[12.5px]"
+                style={{ borderColor: 'var(--border-strong)', color: 'var(--text-muted)' }}
+              >
                 <span>此大类下暂无收藏</span>
                 <button
                   type="button"
@@ -471,9 +501,8 @@ export function CategorySection({
                   新建小类
                 </button>
               </div>
-            )
+            ) : null
           ) : effectiveViewMode === 'tiled' ? (
-            /* Case 2: Tiled Mode — All direct bookmarks + all sub-groups laid out cleanly */
             <div className="space-y-5 animate-lumina-fade">
               {category.directBookmarks.length > 0 && (
                 <div>
@@ -502,6 +531,7 @@ export function CategorySection({
                         bookmark={bm}
                         density={density}
                         openInNewTab={openInNewTab}
+                        dragContext={isExternalCategory ? 'readonly' : 'native'}
                         onContextMenu={onBookmarkContextMenu}
                         onOpenMenuButton={onBookmarkContextMenu}
                       />
@@ -517,6 +547,7 @@ export function CategorySection({
                   accentColor={accent.dot}
                   density={density}
                   openInNewTab={openInNewTab}
+                  readonly={isExternalCategory}
                   onBookmarkContextMenu={onBookmarkContextMenu}
                   onSubGroupContextMenu={onSubGroupContextMenu}
                   onAddBookmark={onAddBookmark}
@@ -525,20 +556,12 @@ export function CategorySection({
               ))}
             </div>
           ) : (
-            /* Case 3: Sub-tabs Mode — Capsule Tab Bar switching between sub-groups inside the Category */
             <div className="animate-lumina-fade">
               <div
-                onWheel={(e) => {
-                  const el = e.currentTarget;
-                  if (el.scrollWidth > el.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-                    e.preventDefault();
-                    el.scrollLeft += e.deltaY;
-                  }
-                }}
+                ref={tabBarRef}
                 className="flex items-center gap-1.5 overflow-x-auto pb-2.5 mb-3 border-b"
                 style={{ borderColor: 'var(--border-subtle)' }}
               >
-                {/* All tab */}
                 <button
                   type="button"
                   onClick={() => setActiveTabId('__all__')}
@@ -562,13 +585,13 @@ export function CategorySection({
                   <span className="text-[11px] opacity-75 tabular-nums">{category.totalBookmarks}</span>
                 </button>
 
-                {/* Direct bookmarks tab if present */}
                 {category.directBookmarks.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setActiveTabId('__direct__')}
                     onDragOver={(e) => {
-                      if (dragPayload?.kind !== 'bookmark') return;
+                      if (isExternalCategory) return;
+                      if (useBookmarkStore.getState().dragPayload?.kind !== 'bookmark') return;
                       e.preventDefault();
                       e.stopPropagation();
                       setDragOverTabId('__direct__');
@@ -598,7 +621,6 @@ export function CategorySection({
                   </button>
                 )}
 
-                {/* Each SubGroup Tab Pill (also a live drop target!) */}
                 {category.subGroups.map((sg) => {
                   const isActive = activeTabId === sg.id;
                   const isDropTarget = dragOverTabId === sg.id;
@@ -607,16 +629,23 @@ export function CategorySection({
                       key={sg.id}
                       type="button"
                       onClick={() => setActiveTabId(sg.id)}
-                      onContextMenu={(e) => onSubGroupContextMenu(e, sg)}
+                      onContextMenu={(e) => {
+                        if (!isExternalCategory) onSubGroupContextMenu(e, sg);
+                      }}
                       onDragOver={(e) => {
-                        if (dragPayload?.kind !== 'bookmark') return;
+                        if (isExternalCategory) return;
+                        if (useBookmarkStore.getState().dragPayload?.kind !== 'bookmark') return;
                         e.preventDefault();
                         e.stopPropagation();
                         setDragOverTabId(sg.id);
                       }}
                       onDragLeave={() => setDragOverTabId(null)}
                       onDrop={(e) => handleTabDrop(e, sg.id, sg.displayTitle)}
-                      title="点击切换小类 · 右键管理小类 · 支持拖入书签"
+                      title={
+                        isExternalCategory
+                          ? '点击切换小类'
+                          : '点击切换小类 · 右键管理小类 · 支持拖入书签'
+                      }
                       className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12.5px] font-medium shrink-0 transition-all cursor-pointer ${
                         isDropTarget ? 'ring-2 ring-indigo-500 bg-indigo-50 scale-[1.03]' : ''
                       } ${isActive ? 'shadow-xs' : 'hover:bg-black/[0.04]'}`}
@@ -639,19 +668,20 @@ export function CategorySection({
                   );
                 })}
 
-                <button
-                  type="button"
-                  onClick={() => onAddSubFolder(category.id)}
-                  title="在此大类下新建小类"
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[12px] font-medium shrink-0 opacity-65 hover:opacity-100 hover:bg-black/[0.04] transition-all cursor-pointer"
-                  style={{ color: 'var(--text-muted)' }}
-                >
-                  <FolderPlus className="w-3.5 h-3.5" />
-                  <span>小类</span>
-                </button>
+                {!isExternalCategory && (
+                  <button
+                    type="button"
+                    onClick={() => onAddSubFolder(category.id)}
+                    title="在此大类下新建小类"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[12px] font-medium shrink-0 opacity-65 hover:opacity-100 hover:bg-black/[0.04] transition-all cursor-pointer"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    <FolderPlus className="w-3.5 h-3.5" />
+                    <span>小类</span>
+                  </button>
+                )}
               </div>
 
-              {/* Active Tab Panel */}
               <div key={activeTabId} className="animate-lumina-fade">
                 {activeTabId === '__all__' ? (
                   <div className={gridClass}>
@@ -661,6 +691,7 @@ export function CategorySection({
                         bookmark={bm}
                         density={density}
                         openInNewTab={openInNewTab}
+                        dragContext={isExternalCategory ? 'readonly' : 'native'}
                         onContextMenu={onBookmarkContextMenu}
                         onOpenMenuButton={onBookmarkContextMenu}
                       />
@@ -674,6 +705,7 @@ export function CategorySection({
                         bookmark={bm}
                         density={density}
                         openInNewTab={openInNewTab}
+                        dragContext={isExternalCategory ? 'readonly' : 'native'}
                         onContextMenu={onBookmarkContextMenu}
                         onOpenMenuButton={onBookmarkContextMenu}
                       />
@@ -688,12 +720,13 @@ export function CategorySection({
                           bookmark={bm}
                           density={density}
                           openInNewTab={openInNewTab}
+                          dragContext={isExternalCategory ? 'readonly' : 'native'}
                           onContextMenu={onBookmarkContextMenu}
                           onOpenMenuButton={onBookmarkContextMenu}
                         />
                       ))}
                     </div>
-                  ) : (
+                  ) : !isExternalCategory ? (
                     <button
                       type="button"
                       onClick={() => onAddBookmark(activeSubGroup.id)}
@@ -706,7 +739,7 @@ export function CategorySection({
                       <Plus className="w-3.5 h-3.5" />
                       「{activeSubGroup.displayTitle}」暂无书签 · 点击添加或拖拽书签到此标签
                     </button>
-                  )
+                  ) : null
                 ) : null}
               </div>
             </div>
@@ -715,4 +748,4 @@ export function CategorySection({
       )}
     </section>
   );
-}
+});

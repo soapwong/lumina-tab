@@ -52,10 +52,19 @@ export async function uploadConfigToWebDav(
     throw new Error('请填写 WebDAV 用户名和应用密码');
   }
 
-  // Strip sensitive credentials and oversized local wallpaper images
+  // Strip sensitive credentials, duplicate external bookmark array, and oversized local wallpaper images
+  const compactExternal = settings.externalBookmarkImport
+    ? {
+        fileName: settings.externalBookmarkImport.fileName,
+        importedAt: settings.externalBookmarkImport.importedAt,
+        categories: settings.externalBookmarkImport.categories,
+      }
+    : null;
+
   const safeSettings: Partial<UserSettings> = {
     ...settings,
     webdav: undefined,
+    externalBookmarkImport: compactExternal,
     wallpaperDataUrl:
       settings.wallpaperDataUrl && settings.wallpaperDataUrl.length < 300_000
         ? settings.wallpaperDataUrl
@@ -64,7 +73,7 @@ export async function uploadConfigToWebDav(
 
   const payload = {
     app: 'lumina-tab',
-    version: '1.3.0',
+    version: '1.4.0',
     syncedAt: new Date().toISOString(),
     settings: safeSettings,
   };

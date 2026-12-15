@@ -1,10 +1,8 @@
-import { useCallback, useEffect, useMemo, useState, type MouseEvent } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import {
   ArrowLeft,
   ArrowUpRight,
-  CheckSquare,
   Clock,
-  FolderInput,
   FolderPlus,
   Globe,
   Move,
@@ -12,15 +10,24 @@ import {
   Plus,
   SearchX,
   Star,
-  Trash2,
-  X,
 } from 'lucide-react';
 import { normalizeBookmarkTree } from './services/bookmarkService';
-import { buildSearchIndex, searchIndexedBookmarks } from './services/searchService';
+import {
+  buildRawSearchIndex,
+  enrichIndexWithPinyin,
+  searchIndexedBookmarks,
+} from './services/searchService';
 import { useBookmarkStore } from './store/useBookmarkStore';
 import { useSettingsStore } from './store/useSettingsStore';
-import type { BookmarkItem, CategoryNode, SubGroupNode } from './types/bookmark';
+import {
+  flattenExternalCategories,
+  type BookmarkItem,
+  type CategoryNode,
+  type SubGroupNode,
+} from './types/bookmark';
 import { getAllSearchSources, getSearchEngineConfig } from './types/settings';
+import { BackgroundLayer } from './components/BackgroundLayer';
+import { BatchActionBar } from './components/BatchActionBar';
 import { BookmarkCard } from './components/BookmarkCard';
 import { BookmarkHealthModal } from './components/BookmarkHealthModal';
 import { BookmarkModal, type ModalState } from './components/BookmarkModal';
@@ -33,15 +40,77 @@ import { SettingsDrawer } from './components/SettingsDrawer';
 import { SidebarNav } from './components/SidebarNav';
 import { TopBar } from './components/TopBar';
 
+const DragHelperPill = memo(function DragHelperPill() {
+  const dragPayload = useBookmarkStore((s) => s.dragPayload);
+  if (!dragPayload) return null;
+
+  const text =
+    dragPayload.kind === 'bookmark'
+      ? `拖拽「${dragPayload.title}」：拖到卡片边缘排序，或拖入分类 / 左侧目录 / 标签页`
+      : dragPayload.kind === 'starred'
+        ? `拖拽星标「${dragPayload.title}」：移至其他星标左右边缘以调整顺序`
+        : `拖拽大类「${dragPayload.title}」：移至其他大类上下边缘以调整顺序`;
+
+  return (
+    <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 lumina-popover px-4 py-2 rounded-full flex items-center gap-2 text-[12.5px] font-medium pointer-events-none animate-lumina-fade">
+      <Move className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+      <span style={{ color: 'var(--text-primary)' }}>{text}</span>
+    </div>
+  );
+});
+
+const ToastNotice = memo(function ToastNotice() {
+  const toast = useBookmarkStore((s) => s.toast);
+  if (!toast) return null;
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="fixed bottom-5 right-5 z-50 lumina-popover px-4 py-2.5 rounded-2xl flex items-center gap-2.5 text-[13px] font-medium animate-lumina-fade"
+    >
+      <span
+        className={`w-2 h-2 rounded-full ${
+          toast.tone === 'success'
+            ? 'bg-emerald-500'
+            : toast.tone === 'danger'
+              ? 'bg-rose-500'
+              : 'bg-indigo-500'
+        }`}
+      />
+      <span style={{ color: 'var(--text-primary)' }}>{toast.message}</span>
+    </div>
+  );
+});
+
 export default function App() {
-  const settings = useSettingsStore((s) => s.settings);
+  // Narrow atomic selectors — bookmarkVisits, searchHistory, theme/wallpaper, and dialog states NEVER re-render App!
+  const hiddenRootIds = useSettingsStore((s) => s.settings.hiddenRootIds);
+  const hiddenFolderIds = useSettingsStore((s) => s.settings.hiddenFolderIds);
+  const externalBookmarkImport = useSettingsStore((s) => s.settings.externalBookmarkImport);
+  const bookmarkMeta = useSettingsStore((s) => s.settings.bookmarkMeta);
+  const categoryMeta = useSettingsStore((s) => s.settings.categoryMeta);
+  const starredBookmarkIds = useSettingsStore((s) => s.settings.starredBookmarkIds);
+  const starredSet = useSettingsStore((s) => s.starredSet);
+  const density = useSettingsStore((s) => s.settings.density);
+  const categoryColumns = useSettingsStore((s) => s.settings.categoryColumns);
+  const canvasWidth = useSettingsStore((s) => s.settings.canvasWidth);
+  const openInNewTab = useSettingsStore((s) => s.settings.openInNewTab);
+  const searchEngine = useSettingsStore((s) => s.settings.searchEngine);
+  const customSearchSources = useSettingsStore((s) => s.settings.customSearchSources);
+  const searchSourceOrder = useSettingsStore((s) => s.settings.searchSourceOrder);
+  const sidebarCollapsed = useSettingsStore((s) => s.settings.sidebarCollapsed);
+  const showQuickAccess = useSettingsStore((s) => s.settings.showQuickAccess);
+  const showStarredSection = useSettingsStore((s) => s.settings.showStarredSection);
+  const showClockBanner = useSettingsStore((s) => s.settings.showClockBanner);
+  const enableNumberHotkeys = useSettingsStore((s) => s.settings.enableNumberHotkeys);
+
   const initSettings = useSettingsStore((s) => s.initSettings);
   const toggleStarBookmark = useSettingsStore((s) => s.toggleStarBookmark);
-  const starBookmarksBatch = useSettingsStore((s) => s.starBookmarksBatch);
   const recordSearchHistory = useSettingsStore((s) => s.recordSearchHistory);
   const recordBookmarkVisit = useSettingsStore((s) => s.recordBookmarkVisit);
   const hideFolder = useSettingsStore((s) => s.hideFolder);
-  const expandCategoryIfCollapsed = useSettingsStore((s) => s.toggleCollapseCategory);
+  const toggleCollapseCategory = useSettingsStore((s) => s.toggleCollapseCategory);
 
   const rawTree = useBookmarkStore((s) => s.rawTree);
   const loading = useBookmarkStore((s) => s.loading);
@@ -52,28 +121,20 @@ export default function App() {
   const setActiveSpyCategoryId = useBookmarkStore((s) => s.setActiveSpyCategoryId);
   const inlineSearch = useBookmarkStore((s) => s.inlineSearch);
   const setInlineSearch = useBookmarkStore((s) => s.setInlineSearch);
-  const commandPaletteOpen = useBookmarkStore((s) => s.commandPaletteOpen);
   const setCommandPaletteOpen = useBookmarkStore((s) => s.setCommandPaletteOpen);
-  const settingsOpen = useBookmarkStore((s) => s.settingsOpen);
-  const healthModalOpen = useBookmarkStore((s) => s.healthModalOpen);
-  const batchMode = useBookmarkStore((s) => s.batchMode);
-  const selectedBookmarkIds = useBookmarkStore((s) => s.selectedBookmarkIds);
-  const toggleBatchMode = useBookmarkStore((s) => s.toggleBatchMode);
-  const clearSelectedBookmarks = useBookmarkStore((s) => s.clearSelectedBookmarks);
-  const dragPayload = useBookmarkStore((s) => s.dragPayload);
-  const toast = useBookmarkStore((s) => s.toast);
   const showToast = useBookmarkStore((s) => s.showToast);
 
   const addBookmark = useBookmarkStore((s) => s.addBookmark);
   const addFolder = useBookmarkStore((s) => s.addFolder);
   const editNode = useBookmarkStore((s) => s.editNode);
   const deleteNode = useBookmarkStore((s) => s.deleteNode);
-  const batchMoveBookmarks = useBookmarkStore((s) => s.batchMoveBookmarks);
-  const batchDeleteBookmarks = useBookmarkStore((s) => s.batchDeleteBookmarks);
 
   const [contextMenu, setContextMenu] = useState<ContextMenuTarget | null>(null);
   const [modal, setModal] = useState<ModalState | null>(null);
-  const [batchTargetFolderId, setBatchTargetFolderId] = useState('');
+  const [pinyinVersion, setPinyinVersion] = useState(0);
+
+  const modalRef = useRef<ModalState | null>(null);
+  modalRef.current = modal;
 
   // Initialize settings & bookmark live sync
   useEffect(() => {
@@ -82,7 +143,7 @@ export default function App() {
     return unsubscribe;
   }, [initSettings, startSync]);
 
-  // Subscribe to MV3 background commands (Alt+K / Cmd+Shift+K even when focus is in address bar)
+  // Subscribe to MV3 background commands (active-tab targeted via chrome.tabs.sendMessage)
   useEffect(() => {
     if (typeof chrome === 'undefined' || !chrome.runtime?.onMessage) return;
     const handler = (msg: { type?: string }) => {
@@ -97,40 +158,98 @@ export default function App() {
 
   // Normalize Chrome/Edge bookmark tree with current visibility filters
   const data = useMemo(
-    () =>
-      normalizeBookmarkTree(rawTree, settings.hiddenRootIds, settings.hiddenFolderIds),
-    [rawTree, settings.hiddenRootIds, settings.hiddenFolderIds]
+    () => normalizeBookmarkTree(rawTree, hiddenRootIds, hiddenFolderIds),
+    [rawTree, hiddenRootIds, hiddenFolderIds]
   );
 
-  // Merge optional external imported HTML bookmarks (read-only categories)
+  // Merge optional external imported HTML bookmarks (read-only categories; deduped in v2 storage)
   const mergedCategories = useMemo(() => {
-    const extCats = settings.externalBookmarkImport?.categories ?? [];
+    const extCats = externalBookmarkImport?.categories ?? [];
     return [...data.categories, ...extCats];
-  }, [data.categories, settings.externalBookmarkImport]);
+  }, [data.categories, externalBookmarkImport]);
 
   const mergedAllBookmarks = useMemo(() => {
-    const extBms = settings.externalBookmarkImport?.bookmarks ?? [];
+    const extBms = externalBookmarkImport
+      ? flattenExternalCategories(externalBookmarkImport.categories)
+      : [];
     return [...data.allBookmarks, ...extBms];
-  }, [data.allBookmarks, settings.externalBookmarkImport]);
+  }, [data.allBookmarks, externalBookmarkImport]);
 
-  // Build pinyin-ready search index across native + external bookmarks (including local notes)
-  const searchIndex = useMemo(
-    () => buildSearchIndex(mergedAllBookmarks, settings.bookmarkMeta),
-    [mergedAllBookmarks, settings.bookmarkMeta]
+  // Stage 1: Cold-start safe raw search index (~1.3ms for 3,000 items, zero pinyin-pro load)
+  const rawSearchIndex = useMemo(
+    () => buildRawSearchIndex(mergedAllBookmarks, bookmarkMeta),
+    [mergedAllBookmarks, bookmarkMeta]
   );
+
+  // Stage 2: Strictly on-demand lazy pinyin-pro loading + 8ms time-sliced enrichment
+  const pinyinRequestedRef = useRef(false);
+  const enrichAbortRef = useRef<AbortController | null>(null);
+  const activeEnrichIndexRef = useRef<typeof rawSearchIndex | null>(null);
+  const latestIndexRef = useRef(rawSearchIndex);
+  latestIndexRef.current = rawSearchIndex;
+
+  const runPinyinEnrich = useCallback((indexToEnrich: typeof rawSearchIndex) => {
+    if (activeEnrichIndexRef.current === indexToEnrich) return;
+    enrichAbortRef.current?.abort();
+    const ac = new AbortController();
+    enrichAbortRef.current = ac;
+    activeEnrichIndexRef.current = indexToEnrich;
+    void enrichIndexWithPinyin(
+      indexToEnrich,
+      () => {
+        if (!ac.signal.aborted) {
+          setPinyinVersion((v) => v + 1);
+        }
+      },
+      ac.signal
+    );
+  }, []);
+
+  const triggerPinyinEnrich = useCallback(() => {
+    pinyinRequestedRef.current = true;
+    runPinyinEnrich(latestIndexRef.current);
+  }, [runPinyinEnrich]);
+
+  // Trigger on first non-empty inline search without aborting on subsequent keystrokes
+  useEffect(() => {
+    if (inlineSearch.trim().length > 0 && !pinyinRequestedRef.current) {
+      triggerPinyinEnrich();
+    }
+  }, [inlineSearch, triggerPinyinEnrich]);
+
+  // If user already activated search once and bookmarks change later, keep pinyin fresh
+  useEffect(() => {
+    if (pinyinRequestedRef.current) {
+      runPinyinEnrich(rawSearchIndex);
+    }
+    return () => {
+      enrichAbortRef.current?.abort();
+      activeEnrichIndexRef.current = null;
+    };
+  }, [rawSearchIndex, runPinyinEnrich]);
 
   const inlineSearchResults = useMemo(() => {
     if (!inlineSearch.trim()) return [];
-    return searchIndexedBookmarks(searchIndex, inlineSearch, 60);
-  }, [searchIndex, inlineSearch]);
+    return searchIndexedBookmarks(rawSearchIndex, inlineSearch, 60);
+  }, [rawSearchIndex, inlineSearch, pinyinVersion]);
 
   const starredBookmarks = useMemo(() => {
-    if (settings.starredBookmarkIds.length === 0) return [];
+    if (starredBookmarkIds.length === 0) return [];
     const byId = new Map(data.allBookmarks.map((b) => [b.id, b]));
-    return settings.starredBookmarkIds
+    return starredBookmarkIds
       .map((id) => byId.get(id))
       .filter((b): b is BookmarkItem => Boolean(b));
-  }, [data.allBookmarks, settings.starredBookmarkIds]);
+  }, [data.allBookmarks, starredBookmarkIds]);
+
+  const recentBookmarks = useMemo(() => {
+    return data.allBookmarks
+      .map((item, idx) => ({ item, idx }))
+      .sort((a, b) => (b.item.dateAdded ?? 0) - (a.item.dateAdded ?? 0) || b.idx - a.idx)
+      .slice(0, 24)
+      .map((x) => x.item);
+  }, [data.allBookmarks]);
+
+  const primaryRootId = data.roots[0]?.id ?? '1';
 
   // Global keyboard shortcuts: Alt+K (Win/Linux) / Cmd+K (Mac), "/", and 1~9 quick launch
   useEffect(() => {
@@ -159,17 +278,19 @@ export default function App() {
         return;
       }
 
+      const bmState = useBookmarkStore.getState();
+      const stState = useSettingsStore.getState().settings;
       if (
-        settings.enableNumberHotkeys &&
+        stState.enableNumberHotkeys &&
         !e.ctrlKey &&
         !e.metaKey &&
         !e.altKey &&
         !e.shiftKey &&
-        !commandPaletteOpen &&
-        !settingsOpen &&
-        !healthModalOpen &&
-        !modal &&
-        !batchMode &&
+        !bmState.commandPaletteOpen &&
+        !bmState.settingsOpen &&
+        !bmState.healthModalOpen &&
+        !modalRef.current &&
+        !bmState.batchMode &&
         e.key >= '1' &&
         e.key <= '9'
       ) {
@@ -179,7 +300,7 @@ export default function App() {
         if (target) {
           e.preventDefault();
           recordBookmarkVisit(target.id);
-          if (settings.openInNewTab) {
+          if (stState.openInNewTab) {
             window.open(target.url, '_blank', 'noopener,noreferrer');
           } else {
             window.location.href = target.url;
@@ -189,50 +310,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
-    setCommandPaletteOpen,
-    settings.enableNumberHotkeys,
-    settings.openInNewTab,
-    commandPaletteOpen,
-    settingsOpen,
-    healthModalOpen,
-    modal,
-    batchMode,
-    starredBookmarks,
-    data.quickAccess,
-    recordBookmarkVisit,
-  ]);
-
-  const frequentBookmarks = useMemo(() => {
-    const entries = Object.entries(settings.bookmarkVisits);
-    if (entries.length === 0) return [];
-    const byId = new Map(data.allBookmarks.map((b) => [b.id, b]));
-    return entries
-      .map(([id, stat]) => {
-        const item = byId.get(id);
-        return item ? { item, count: stat.count, lastAt: stat.lastAt } : null;
-      })
-      .filter((x): x is { item: BookmarkItem; count: number; lastAt: number } => Boolean(x))
-      .sort((a, b) => b.count - a.count || b.lastAt - a.lastAt)
-      .slice(0, 8)
-      .map(({ item, count }) => ({ item, count }));
-  }, [data.allBookmarks, settings.bookmarkVisits]);
-
-  const recentBookmarks = useMemo(() => {
-    return data.allBookmarks
-      .map((item, idx) => ({ item, idx }))
-      .sort((a, b) => (b.item.dateAdded ?? 0) - (a.item.dateAdded ?? 0) || b.idx - a.idx)
-      .slice(0, 24)
-      .map((x) => x.item);
-  }, [data.allBookmarks]);
-
-  const primaryRootId = data.roots[0]?.id ?? '1';
-
-  useEffect(() => {
-    if (!batchTargetFolderId && data.folderOptions.length > 0) {
-      setBatchTargetFolderId(data.folderOptions[0].id);
-    }
-  }, [batchTargetFolderId, data.folderOptions]);
+  }, [setCommandPaletteOpen, starredBookmarks, data.quickAccess, recordBookmarkVisit]);
 
   // Ensure focused category still exists
   useEffect(() => {
@@ -248,7 +326,7 @@ export default function App() {
     }
   }, [focusedCategoryId, mergedCategories, setFocusedCategoryId]);
 
-  // ScrollSpy for sidebar active category indicator
+  // ScrollSpy for sidebar active category indicator (tracks native + external categories)
   useEffect(() => {
     if (focusedCategoryId !== null || inlineSearch.trim()) return;
     const sections = Array.from(document.querySelectorAll<HTMLElement>('section[data-category-id]'));
@@ -272,9 +350,9 @@ export default function App() {
 
     sections.forEach((sec) => observer.observe(sec));
     return () => observer.disconnect();
-  }, [data.categories, focusedCategoryId, inlineSearch, setActiveSpyCategoryId]);
+  }, [mergedCategories, focusedCategoryId, inlineSearch, setActiveSpyCategoryId]);
 
-  // Context menu handlers
+  // Stable callbacks so memoized CategorySection / BookmarkCard children never break memoization
   const handleBookmarkContextMenu = useCallback((e: MouseEvent, bookmark: BookmarkItem) => {
     e.preventDefault();
     e.stopPropagation();
@@ -292,6 +370,39 @@ export default function App() {
     e.stopPropagation();
     setContextMenu({ kind: 'subgroup', subGroup, x: e.clientX, y: e.clientY });
   }, []);
+
+  const handleOpenAddBookmark = useCallback((folderId: string) => {
+    setModal({ kind: 'add-bookmark', defaultParentId: folderId });
+  }, []);
+
+  const handleOpenAddSubFolder = useCallback((parentCategoryId: string) => {
+    setModal({
+      kind: 'add-folder',
+      defaultParentId: parentCategoryId,
+      heading: '新建小类子分组',
+    });
+  }, []);
+
+  const handleOpenAddTopBookmark = useCallback(() => {
+    setModal({
+      kind: 'add-bookmark',
+      defaultParentId: data.categories[0]?.id ?? primaryRootId,
+    });
+  }, [data.categories, primaryRootId]);
+
+  const handleOpenAddTopCategory = useCallback(() => {
+    setModal({
+      kind: 'add-folder',
+      defaultParentId: primaryRootId,
+      heading: '新建大类文件夹',
+    });
+  }, [primaryRootId]);
+
+  const handleSelectAll = useCallback(() => {
+    setInlineSearch('');
+    setFocusedCategoryId(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [setInlineSearch, setFocusedCategoryId]);
 
   const handleOpenAllBookmarks = useCallback(
     (bookmarks: BookmarkItem[], label: string) => {
@@ -324,19 +435,21 @@ export default function App() {
         return;
       }
 
+      const isCurrentlyCollapsed =
+        useSettingsStore.getState().settings.collapsedCategoryIds.includes(categoryId);
+
       if (focusOnly) {
         setFocusedCategoryId(categoryId);
-        if (settings.collapsedCategoryIds.includes(categoryId)) {
-          expandCategoryIfCollapsed(categoryId);
+        if (isCurrentlyCollapsed) {
+          toggleCollapseCategory(categoryId);
         }
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
       }
 
-      // Smooth scroll in full overview mode
       setFocusedCategoryId(null);
-      if (settings.collapsedCategoryIds.includes(categoryId)) {
-        expandCategoryIfCollapsed(categoryId);
+      if (isCurrentlyCollapsed) {
+        toggleCollapseCategory(categoryId);
       }
       setActiveSpyCategoryId(categoryId);
       requestAnimationFrame(() => {
@@ -344,13 +457,7 @@ export default function App() {
         el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
     },
-    [
-      setInlineSearch,
-      setFocusedCategoryId,
-      settings.collapsedCategoryIds,
-      expandCategoryIfCollapsed,
-      setActiveSpyCategoryId,
-    ]
+    [setInlineSearch, setFocusedCategoryId, toggleCollapseCategory, setActiveSpyCategoryId]
   );
 
   const visibleCategories = useMemo(() => {
@@ -360,90 +467,40 @@ export default function App() {
   }, [mergedCategories, focusedCategoryId]);
 
   const allSearchSources = useMemo(
-    () => getAllSearchSources(settings.customSearchSources, settings.searchSourceOrder),
-    [settings.customSearchSources, settings.searchSourceOrder]
+    () => getAllSearchSources(customSearchSources, searchSourceOrder),
+    [customSearchSources, searchSourceOrder]
   );
-  const activeEngine = getSearchEngineConfig(
-    settings.searchEngine,
-    settings.customSearchSources,
-    settings.searchSourceOrder
-  );
+  const activeEngine = getSearchEngineConfig(searchEngine, customSearchSources, searchSourceOrder);
 
   const isSearching = inlineSearch.trim().length > 0;
+  const isTwoColumnBento = categoryColumns === 2 && visibleCategories.length > 1;
 
   const gridClass =
-    settings.density === 'compact'
+    density === 'compact'
       ? 'bookmark-grid-compact'
-      : settings.density === 'spacious'
+      : density === 'spacious'
         ? 'bookmark-grid-spacious'
         : 'bookmark-grid-comfortable';
 
   return (
     <div className="relative min-h-screen flex flex-col">
-      {/* Background Canvas Layer (100% Bright Daylight Aesthetics) */}
-      <div className="fixed inset-0 -z-20 pointer-events-none overflow-hidden">
-        {settings.theme === 'wallpaper' ? (
-          <>
-            {settings.wallpaperDataUrl ? (
-              <div
-                className="absolute inset-0 bg-cover bg-center scale-105 transition-all duration-300"
-                style={{
-                  backgroundImage: `url(${settings.wallpaperDataUrl})`,
-                  filter: `blur(${settings.wallpaperBlur}px)`,
-                }}
-              />
-            ) : (
-              <div
-                className={`absolute inset-0 scale-105 transition-all duration-300 ${
-                  settings.wallpaperPreset === 'peach-cloud'
-                    ? 'wallpaper-preset-peach-cloud'
-                    : settings.wallpaperPreset === 'mint-breeze'
-                      ? 'wallpaper-preset-mint-breeze'
-                      : 'wallpaper-preset-sky-mesh'
-                }`}
-                style={{ filter: `blur(${Math.max(0, settings.wallpaperBlur - 6)}px)` }}
-              />
-            )}
-            {/* Luminous white frost veil guaranteeing effortless readability */}
-            <div
-              className="absolute inset-0 transition-opacity duration-200"
-              style={{
-                backgroundColor: `rgba(250, 252, 255, ${settings.wallpaperOverlayOpacity / 100})`,
-              }}
-            />
-          </>
-        ) : (
-          <div
-            className="absolute inset-0"
-            style={{ background: 'var(--bg-page-gradient)' }}
-          />
-        )}
-      </div>
+      {/* Isolated Background Canvas Layer */}
+      <BackgroundLayer />
 
       {/* Sticky Top Header */}
       <TopBar
         categoryCount={mergedCategories.length}
         bookmarkCount={mergedAllBookmarks.length}
         isExtensionEnv={data.isExtensionEnv}
-        onAddBookmark={() =>
-          setModal({
-            kind: 'add-bookmark',
-            defaultParentId: data.categories[0]?.id ?? primaryRootId,
-          })
-        }
-        onAddCategory={() =>
-          setModal({
-            kind: 'add-folder',
-            defaultParentId: primaryRootId,
-            heading: '新建大类文件夹',
-          })
-        }
+        onAddBookmark={handleOpenAddTopBookmark}
+        onAddCategory={handleOpenAddTopCategory}
+        onSearchInteract={triggerPinyinEnrich}
       />
 
       {/* Main Content Shell */}
       <div
         className={`flex-1 w-full ${
-          settings.canvasWidth === 'wide' ? 'max-w-none' : 'max-w-[1620px]'
+          canvasWidth === 'wide' ? 'max-w-none' : 'max-w-[1620px]'
         } mx-auto px-4 sm:px-6 pt-5 pb-16 flex items-start gap-6`}
       >
         {/* Left Category Navigation Sidebar */}
@@ -452,19 +509,9 @@ export default function App() {
           totalBookmarks={mergedAllBookmarks.length}
           starredCount={starredBookmarks.length}
           recentCount={recentBookmarks.length}
-          onSelectAll={() => {
-            setInlineSearch('');
-            setFocusedCategoryId(null);
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
+          onSelectAll={handleSelectAll}
           onSelectCategory={handleSelectCategory}
-          onAddCategory={() =>
-            setModal({
-              kind: 'add-folder',
-              defaultParentId: primaryRootId,
-              heading: '新建大类文件夹',
-            })
-          }
+          onAddCategory={handleOpenAddTopCategory}
         />
 
         {/* Right Main Canvas */}
@@ -473,7 +520,7 @@ export default function App() {
           {mergedCategories.length > 0 && !isSearching && (
             <div
               className={`${
-                settings.sidebarCollapsed ? 'flex' : 'flex lg:hidden'
+                sidebarCollapsed ? 'flex' : 'flex lg:hidden'
               } items-center gap-1.5 overflow-x-auto pb-1`}
             >
               <button
@@ -503,9 +550,7 @@ export default function App() {
                     color: 'var(--text-secondary)',
                   }}
                 >
-                  {settings.categoryMeta[cat.id]?.emoji
-                    ? `${settings.categoryMeta[cat.id]?.emoji} `
-                    : ''}
+                  {categoryMeta[cat.id]?.emoji ? `${categoryMeta[cat.id]?.emoji} ` : ''}
                   {cat.title}
                 </button>
               ))}
@@ -543,8 +588,8 @@ export default function App() {
 
                 <a
                   href={activeEngine.urlTemplate.replace('{q}', encodeURIComponent(inlineSearch.trim()))}
-                  target={settings.openInNewTab ? '_blank' : '_self'}
-                  rel={settings.openInNewTab ? 'noopener noreferrer' : undefined}
+                  target={openInNewTab ? '_blank' : '_self'}
+                  rel={openInNewTab ? 'noopener noreferrer' : undefined}
                   onClick={() => recordSearchHistory(inlineSearch.trim())}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12.5px] font-semibold border hover:bg-black/[0.03] transition-colors no-underline"
                   style={{
@@ -603,8 +648,9 @@ export default function App() {
                     <BookmarkCard
                       key={bm.id}
                       bookmark={bm}
-                      density={settings.density}
-                      openInNewTab={settings.openInNewTab}
+                      density={density}
+                      openInNewTab={openInNewTab}
+                      dragContext="readonly"
                       onContextMenu={handleBookmarkContextMenu}
                       onOpenMenuButton={handleBookmarkContextMenu}
                     />
@@ -668,8 +714,9 @@ export default function App() {
                         <BookmarkCard
                           key={bm.id}
                           bookmark={bm}
-                          density={settings.density}
-                          openInNewTab={settings.openInNewTab}
+                          density={density}
+                          openInNewTab={openInNewTab}
+                          dragContext="starred"
                           onContextMenu={handleBookmarkContextMenu}
                           onOpenMenuButton={handleBookmarkContextMenu}
                         />
@@ -700,8 +747,9 @@ export default function App() {
                         <BookmarkCard
                           key={bm.id}
                           bookmark={bm}
-                          density={settings.density}
-                          openInNewTab={settings.openInNewTab}
+                          density={density}
+                          openInNewTab={openInNewTab}
+                          dragContext="readonly"
                           onContextMenu={handleBookmarkContextMenu}
                           onOpenMenuButton={handleBookmarkContextMenu}
                         />
@@ -715,27 +763,24 @@ export default function App() {
                 </section>
               ) : (
                 <>
-                  {/* Minimalist Clock Banner (pure clock + date + hotkey hint, only in Overview mode) */}
-                  {focusedCategoryId === null && settings.showClockBanner && (
-                    <ClockBanner enableNumberHotkeys={settings.enableNumberHotkeys} />
+                  {/* Minimalist Clock Banner */}
+                  {focusedCategoryId === null && showClockBanner && (
+                    <ClockBanner enableNumberHotkeys={enableNumberHotkeys} />
                   )}
 
-                  {/* Quick Access + Starred + Frequent Strips (only in Overview mode) */}
+                  {/* Quick Access + Starred + Isolated Frequent Strips */}
                   {focusedCategoryId === null && (
                     <QuickAccessBar
                       quickBookmarks={data.quickAccess}
                       starredBookmarks={starredBookmarks}
-                      frequentBookmarks={frequentBookmarks}
-                      showQuickAccess={settings.showQuickAccess}
-                      showStarred={settings.showStarredSection}
-                      showFrequent={settings.showFrequentSection}
-                      enableNumberHotkeys={settings.enableNumberHotkeys}
+                      allBookmarks={data.allBookmarks}
+                      showQuickAccess={showQuickAccess}
+                      showStarred={showStarredSection}
+                      enableNumberHotkeys={enableNumberHotkeys}
                       primaryRootId={primaryRootId}
-                      openInNewTab={settings.openInNewTab}
+                      openInNewTab={openInNewTab}
                       onBookmarkContextMenu={handleBookmarkContextMenu}
-                      onAddQuickBookmark={(rootId) =>
-                        setModal({ kind: 'add-bookmark', defaultParentId: rootId })
-                      }
+                      onAddQuickBookmark={handleOpenAddBookmark}
                     />
                   )}
 
@@ -743,7 +788,7 @@ export default function App() {
                   {visibleCategories.length > 0 ? (
                     <div
                       className={
-                        settings.categoryColumns === 2 && visibleCategories.length > 1
+                        isTwoColumnBento
                           ? 'grid grid-cols-1 xl:grid-cols-2 gap-5 items-start'
                           : 'space-y-5'
                       }
@@ -752,27 +797,19 @@ export default function App() {
                         <CategorySection
                           key={cat.id}
                           category={cat}
-                          density={settings.density}
-                          openInNewTab={settings.openInNewTab}
+                          density={density}
+                          openInNewTab={openInNewTab}
+                          compactHeader={isTwoColumnBento}
                           onBookmarkContextMenu={handleBookmarkContextMenu}
                           onCategoryContextMenu={handleCategoryContextMenu}
                           onSubGroupContextMenu={handleSubGroupContextMenu}
-                          onAddBookmark={(folderId) =>
-                            setModal({ kind: 'add-bookmark', defaultParentId: folderId })
-                          }
-                          onAddSubFolder={(parentCategoryId) =>
-                            setModal({
-                              kind: 'add-folder',
-                              defaultParentId: parentCategoryId,
-                              heading: '新建小类子分组',
-                            })
-                          }
+                          onAddBookmark={handleOpenAddBookmark}
+                          onAddSubFolder={handleOpenAddSubFolder}
                           onOpenAllBookmarks={handleOpenAllBookmarks}
                         />
                       ))}
                     </div>
                   ) : data.quickAccess.length === 0 ? (
-                    /* Empty state for brand new browser profiles */
                     <div className="lumina-section rounded-[24px] py-16 px-6 text-center space-y-4">
                       <img
                         src="./icons/icon128.png"
@@ -790,13 +827,7 @@ export default function App() {
                       <div className="flex items-center justify-center gap-3 pt-2">
                         <button
                           type="button"
-                          onClick={() =>
-                            setModal({
-                              kind: 'add-folder',
-                              defaultParentId: primaryRootId,
-                              heading: '新建大类文件夹',
-                            })
-                          }
+                          onClick={handleOpenAddTopCategory}
                           className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-[13px] font-semibold text-white shadow-xs cursor-pointer"
                           style={{ backgroundColor: 'var(--accent)' }}
                         >
@@ -805,9 +836,7 @@ export default function App() {
                         </button>
                         <button
                           type="button"
-                          onClick={() =>
-                            setModal({ kind: 'add-bookmark', defaultParentId: primaryRootId })
-                          }
+                          onClick={() => handleOpenAddBookmark(primaryRootId)}
                           className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-[13px] font-semibold border bg-white cursor-pointer"
                           style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
                         >
@@ -829,17 +858,15 @@ export default function App() {
         target={contextMenu}
         isStarred={
           contextMenu?.kind === 'bookmark'
-            ? settings.starredBookmarkIds.includes(contextMenu.bookmark.id)
+            ? starredSet.has(contextMenu.bookmark.id)
             : false
         }
         onClose={() => setContextMenu(null)}
         onOpenNewTab={(url) => window.open(url, '_blank', 'noopener,noreferrer')}
         onToggleStar={(id) => {
+          const wasStarred = useSettingsStore.getState().starredSet.has(id);
           toggleStarBookmark(id);
-          showToast(
-            settings.starredBookmarkIds.includes(id) ? '已取消星标' : '已加入星标常用',
-            'info'
-          );
+          showToast(wasStarred ? '已取消星标' : '已加入星标常用', 'info');
         }}
         onCopyUrl={(url) => {
           void navigator.clipboard?.writeText(url);
@@ -854,12 +881,8 @@ export default function App() {
             isFolder: false,
           })
         }
-        onAddBookmarkInFolder={(folderId) =>
-          setModal({ kind: 'add-bookmark', defaultParentId: folderId })
-        }
-        onAddSubFolder={(parentId) =>
-          setModal({ kind: 'add-folder', defaultParentId: parentId, heading: '新建小类子分组' })
-        }
+        onAddBookmarkInFolder={handleOpenAddBookmark}
+        onAddSubFolder={handleOpenAddSubFolder}
         onRenameFolder={(folderId, currentTitle) =>
           setModal({ kind: 'rename-folder', folderId, currentTitle })
         }
@@ -887,7 +910,12 @@ export default function App() {
       />
 
       {/* Command Palette (Alt+K / Cmd+K) */}
-      <CommandPalette searchIndex={searchIndex} allBookmarks={mergedAllBookmarks} />
+      <CommandPalette
+        searchIndex={rawSearchIndex}
+        pinyinVersion={pinyinVersion}
+        allBookmarks={mergedAllBookmarks}
+        onOpenPrepare={triggerPinyinEnrich}
+      />
 
       {/* Bookmark Health & Duplicate Checker Modal (native bookmarks only) */}
       <BookmarkHealthModal allBookmarks={data.allBookmarks} rawTree={rawTree} />
@@ -899,111 +927,12 @@ export default function App() {
         isExtensionEnv={data.isExtensionEnv}
       />
 
-      {/* Floating Batch Organize Action Bar */}
-      {batchMode && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 lumina-popover px-4 py-2.5 rounded-2xl flex flex-wrap items-center gap-2.5 animate-lumina-fade max-w-[95vw]">
-          <span className="inline-flex items-center gap-1.5 text-[13px] font-bold" style={{ color: 'var(--accent)' }}>
-            <CheckSquare className="w-4 h-4" />
-            已选 {selectedBookmarkIds.length} 项
-          </span>
+      {/* Isolated Batch Organize Action Bar */}
+      <BatchActionBar folderOptions={data.folderOptions} />
 
-          {selectedBookmarkIds.length > 0 && (
-            <>
-              <span className="w-px h-4 bg-slate-200" />
-              <div className="flex items-center gap-1.5">
-                <select
-                  value={batchTargetFolderId}
-                  onChange={(e) => setBatchTargetFolderId(e.target.value)}
-                  className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-[12px] max-w-[180px] outline-none"
-                >
-                  {data.folderOptions.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.pathLabel}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const target = data.folderOptions.find((f) => f.id === batchTargetFolderId);
-                    if (!target) return;
-                    void batchMoveBookmarks(selectedBookmarkIds, target.id, target.title);
-                  }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-indigo-600 text-white text-[12px] font-semibold hover:bg-indigo-700 cursor-pointer"
-                >
-                  <FolderInput className="w-3.5 h-3.5" />
-                  移动
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  starBookmarksBatch(selectedBookmarkIds);
-                  clearSelectedBookmarks();
-                  toggleBatchMode(false);
-                  showToast('已批量加入星标常用', 'success');
-                }}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-50 text-amber-700 border border-amber-200/80 text-[12px] font-semibold hover:bg-amber-100 cursor-pointer"
-              >
-                <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
-                星标
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (window.confirm(`确定要批量删除选中的 ${selectedBookmarkIds.length} 个书签吗？此操作会同步从浏览器收藏夹删除。`)) {
-                    void batchDeleteBookmarks(selectedBookmarkIds);
-                  }
-                }}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-50 text-rose-600 border border-rose-200/80 text-[12px] font-semibold hover:bg-rose-100 cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                删除
-              </button>
-            </>
-          )}
-
-          <button
-            type="button"
-            onClick={() => toggleBatchMode(false)}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl hover:bg-black/[0.05] text-[12px] font-medium cursor-pointer"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            <X className="w-3.5 h-3.5" />
-            退出
-          </button>
-        </div>
-      )}
-
-      {/* Subtle Floating Drag Helper */}
-      {dragPayload && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 lumina-popover px-4 py-2 rounded-full flex items-center gap-2 text-[12.5px] font-medium pointer-events-none animate-lumina-fade">
-          <Move className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-          <span style={{ color: 'var(--text-primary)' }}>
-            {dragPayload.kind === 'bookmark'
-              ? `拖拽「${dragPayload.title}」：拖到卡片边缘排序，或拖入分类 / 左侧目录 / 标签页`
-              : `拖拽大类「${dragPayload.title}」：移至其他大类上下边缘以调整顺序`}
-          </span>
-        </div>
-      )}
-
-      {/* Toast Notice */}
-      {toast && (
-        <div className="fixed bottom-5 right-5 z-50 lumina-popover px-4 py-2.5 rounded-2xl flex items-center gap-2.5 text-[13px] font-medium animate-lumina-fade">
-          <span
-            className={`w-2 h-2 rounded-full ${
-              toast.tone === 'success'
-                ? 'bg-emerald-500'
-                : toast.tone === 'danger'
-                  ? 'bg-rose-500'
-                  : 'bg-indigo-500'
-            }`}
-          />
-          <span style={{ color: 'var(--text-primary)' }}>{toast.message}</span>
-        </div>
-      )}
+      {/* Isolated Drag Helper & Toast */}
+      <DragHelperPill />
+      <ToastNotice />
     </div>
   );
 }

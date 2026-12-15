@@ -1,13 +1,28 @@
-import type {
-  BookmarkItem,
-  CategoryNode,
-  ExternalBookmarkImport,
-  SubGroupNode,
+import {
+  flattenExternalCategories,
+  type BookmarkItem,
+  type CategoryNode,
+  type ExternalBookmarkImport,
+  type SubGroupNode,
 } from '../types/bookmark';
 import { extractDomain } from './faviconService';
 
+const ALLOWED_PROTOCOLS = new Set(['http:', 'https:', 'chrome:', 'edge:', 'file:']);
+
+export function isSafeBookmarkUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return ALLOWED_PROTOCOLS.has(parsed.protocol.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Parses standard Netscape Bookmark HTML exported by Chrome / Edge / Firefox.
+ * Strictly filters unsafe URL schemes (javascript:, data:, vbscript:, place:) and empty folders.
  */
 export function parseNetscapeBookmarksHtml(
   htmlText: string,
@@ -17,11 +32,10 @@ export function parseNetscapeBookmarksHtml(
   const rootDl = doc.querySelector('dl');
 
   const categories: CategoryNode[] = [];
-  const allBookmarks: BookmarkItem[] = [];
   const looseRootBookmarks: BookmarkItem[] = [];
   let seq = 0;
 
-  const makeBm = (
+  const tryMakeBm = (
     anchor: HTMLAnchorElement,
     parentId: string,
     index: number,
@@ -32,14 +46,16 @@ export function parseNetscapeBookmarksHtml(
       subGroupTitle?: string;
       folderPath: string[];
     }
-  ): BookmarkItem => {
-    const url = anchor.getAttribute('href') || anchor.href || '';
-    const title = anchor.textContent?.trim() || extractDomain(url) || '未命名书签';
-    const item: BookmarkItem = {
+  ): BookmarkItem | null => {
+    const rawHref = anchor.getAttribute('href')?.trim() || '';
+    if (!isSafeBookmarkUrl(rawHref)) return null;
+
+    const title = anchor.textContent?.trim() || extractDomain(rawHref) || '未命名书签';
+    return {
       id: `ext_bm_${++seq}`,
       title,
-      url,
-      domain: extractDomain(url),
+      url: rawHref,
+      domain: extractDomain(rawHref),
       parentId,
       index,
       categoryId: meta.categoryId,
@@ -48,13 +64,8 @@ export function parseNetscapeBookmarksHtml(
       subGroupTitle: meta.subGroupTitle,
       folderPath: ['外部导入', ...meta.folderPath],
     };
-    allBookmarks.push(item);
-    return item;
   };
 
-  /**
-   * Returns direct <dt> children of a <dl> (handling browsers that wrap <dt> inside <p> or directly).
-   */
   const getDirectDtChildren = (dl: Element): Element[] => {
     const result: Element[] = [];
     for (const child of Array.from(dl.children)) {
@@ -76,7 +87,6 @@ export function parseNetscapeBookmarksHtml(
     for (const child of Array.from(dt.children)) {
       if (child.tagName.toLowerCase() === tagName) return child;
     }
-    // Sometimes <dl> is a sibling right after <dt> in malformed HTML
     if (tagName === 'dl' && dt.nextElementSibling?.tagName.toLowerCase() === 'dl') {
       return dt.nextElementSibling;
     }
@@ -114,21 +124,21 @@ export function parseNetscapeBookmarksHtml(
             nestedSubDts.push(cdt);
           } else {
             const anchor = getDirectTag(cdt, 'a') as HTMLAnchorElement | null;
-            if (anchor && anchor.getAttribute('href')) {
-              ownBookmarks.push(
-                makeBm(anchor, sgId, cIdx, {
-                  categoryId,
-                  categoryTitle,
-                  subGroupId: sgId,
-                  subGroupTitle: displayTitle,
-                  folderPath: [categoryTitle, ...nextBreadcrumb],
-                })
-              );
+            if (anchor) {
+              const bm = tryMakeBm(anchor, sgId, cIdx, {
+                categoryId,
+                categoryTitle,
+                subGroupId: sgId,
+                subGroupTitle: displayTitle,
+                folderPath: [categoryTitle, ...nextBreadcrumb],
+              });
+              if (bm) ownBookmarks.push(bm);
             }
           }
         });
 
-        if (ownBookmarks.length > 0 || nestedSubDts.length === 0) {
+        // Skip empty external subgroups cleanly (read-only imports shouldn't render dead empty drop-zones)
+        if (ownBookmarks.length > 0) {
           subGroups.push({
             id: sgId,
             title,
@@ -166,22 +176,19 @@ export function parseNetscapeBookmarksHtml(
       }
 
       const anchor = getDirectTag(dt, 'a') as HTMLAnchorElement | null;
-      if (anchor && anchor.getAttribute('href')) {
-        directBookmarks.push(
-          makeBm(anchor, categoryId, idx, {
-            categoryId,
-            categoryTitle,
-            folderPath: [categoryTitle],
-          })
-        );
+      if (anchor) {
+        const bm = tryMakeBm(anchor, categoryId, idx, {
+          categoryId,
+          categoryTitle,
+          folderPath: [categoryTitle],
+        });
+        if (bm) directBookmarks.push(bm);
       }
     });
   };
 
   if (rootDl) {
     const topDts = getDirectDtChildren(rootDl);
-    // Many Chrome/Edge exports wrap everything inside a single root H3 ("书签栏" / "收藏夹栏")
-    // Unwrap top-level toolbar container if it's a single root folder so its folders become Categories
     const processTopLevel = (dts: Element[]) => {
       dts.forEach((dt, idx) => {
         const h3 = getDirectTag(dt, 'h3');
@@ -233,14 +240,13 @@ export function parseNetscapeBookmarksHtml(
         }
 
         const anchor = getDirectTag(dt, 'a') as HTMLAnchorElement | null;
-        if (anchor && anchor.getAttribute('href')) {
-          looseRootBookmarks.push(
-            makeBm(anchor, 'ext_cat_root', idx, {
-              categoryId: 'ext_cat_root',
-              categoryTitle: '外部置顶书签',
-              folderPath: ['外部置顶书签'],
-            })
-          );
+        if (anchor) {
+          const bm = tryMakeBm(anchor, 'ext_cat_root', idx, {
+            categoryId: 'ext_cat_root',
+            categoryTitle: '外部置顶书签',
+            folderPath: ['外部置顶书签'],
+          });
+          if (bm) looseRootBookmarks.push(bm);
         }
       });
     };
@@ -266,6 +272,6 @@ export function parseNetscapeBookmarksHtml(
     fileName,
     importedAt: Date.now(),
     categories,
-    bookmarks: allBookmarks,
+    bookmarks: flattenExternalCategories(categories),
   };
 }

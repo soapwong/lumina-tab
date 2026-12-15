@@ -4,6 +4,7 @@ import { findEmptyFolders } from '../services/bookmarkService';
 import type { BookmarkItem, RawBookmarkNode } from '../types/bookmark';
 import { useBookmarkStore } from '../store/useBookmarkStore';
 import { FaviconAvatar } from './FaviconAvatar';
+import { DialogShell } from './DialogShell';
 
 interface BookmarkHealthModalProps {
   allBookmarks: BookmarkItem[];
@@ -31,6 +32,7 @@ export function BookmarkHealthModal({ allBookmarks, rawTree }: BookmarkHealthMod
   const [cleaning, setCleaning] = useState(false);
 
   const duplicateGroups = useMemo(() => {
+    if (!open) return [];
     const map = new Map<string, BookmarkItem[]>();
     for (const bm of allBookmarks) {
       const key = normalizeUrlForDup(bm.url);
@@ -41,16 +43,14 @@ export function BookmarkHealthModal({ allBookmarks, rawTree }: BookmarkHealthMod
     return Array.from(map.entries())
       .filter(([, list]) => list.length > 1)
       .map(([key, items]) => ({ key, items }));
-  }, [allBookmarks]);
+  }, [open, allBookmarks]);
 
-  const emptyFolders = useMemo(() => findEmptyFolders(rawTree), [rawTree]);
+  const emptyFolders = useMemo(() => (open ? findEmptyFolders(rawTree) : []), [open, rawTree]);
 
   const redundantIds = useMemo(
     () => duplicateGroups.flatMap((g) => g.items.slice(1).map((b) => b.id)),
     [duplicateGroups]
   );
-
-  if (!open) return null;
 
   const handleCleanAllDuplicates = async () => {
     if (redundantIds.length === 0 || cleaning) return;
@@ -73,39 +73,43 @@ export function BookmarkHealthModal({ allBookmarks, rawTree }: BookmarkHealthMod
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/20 backdrop-blur-[5px]"
-      onMouseDown={() => setOpen(false)}
+    <DialogShell
+      open={open}
+      onClose={() => setOpen(false)}
+      labelledBy="health-modal-title"
+      variant="modal"
+      panelClassName="lumina-popover w-full max-w-[600px] max-h-[82vh] flex flex-col rounded-[24px] overflow-hidden animate-lumina-fade"
     >
       <div
-        onMouseDown={(e) => e.stopPropagation()}
-        className="lumina-popover w-full max-w-[600px] max-h-[82vh] flex flex-col rounded-[24px] overflow-hidden animate-lumina-fade"
+        className="flex items-center justify-between px-5 py-4 border-b"
+        style={{ borderColor: 'var(--border-subtle)' }}
       >
-        <div
-          className="flex items-center justify-between px-5 py-4 border-b"
-          style={{ borderColor: 'var(--border-subtle)' }}
-        >
-          <div className="flex items-center gap-2.5">
-            <HeartPulse className="w-5 h-5 text-rose-500" />
-            <div>
-              <h3 className="text-[15.5px] font-bold" style={{ color: 'var(--text-primary)' }}>
-                收藏夹健康体检
-              </h3>
-              <p className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
-                已扫描 {allBookmarks.length} 个收藏 · {duplicateGroups.length} 组重复 ·{' '}
-                {emptyFolders.length} 个空文件夹
-              </p>
-            </div>
+        <div className="flex items-center gap-2.5">
+          <HeartPulse className="w-5 h-5 text-rose-500" />
+          <div>
+            <h3
+              id="health-modal-title"
+              className="text-[15.5px] font-bold"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              收藏夹健康体检
+            </h3>
+            <p className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+              已扫描 {allBookmarks.length} 个收藏 · {duplicateGroups.length} 组重复 ·{' '}
+              {emptyFolders.length} 个空文件夹
+            </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setOpen(false)}
-            className="p-1.5 rounded-xl hover:bg-black/[0.05] cursor-pointer"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            <X className="w-4 h-4" />
-          </button>
         </div>
+        <button
+          type="button"
+          onClick={() => setOpen(false)}
+          aria-label="关闭"
+          className="p-1.5 rounded-xl hover:bg-black/[0.05] cursor-pointer"
+          style={{ color: 'var(--text-muted)' }}
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
 
         {/* 2-Tab Switcher */}
         <div
@@ -309,7 +313,6 @@ export function BookmarkHealthModal({ allBookmarks, rawTree }: BookmarkHealthMod
             </button>
           </div>
         </div>
-      </div>
-    </div>
+    </DialogShell>
   );
 }

@@ -87,12 +87,18 @@ export function ContextMenu({
 
   if (!target) return null;
 
+  const isExternalTarget =
+    (target.kind === 'bookmark' && target.bookmark.id.startsWith('ext_')) ||
+    (target.kind === 'category' && target.category.rootId === '__external__') ||
+    (target.kind === 'subgroup' && target.subGroup.id.startsWith('ext_'));
+
   const itemClass =
     'w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium hover:bg-black/[0.045] transition-colors cursor-pointer text-left';
 
   return (
     <div
       ref={menuRef}
+      role="menu"
       style={{ left: pos.left, top: pos.top }}
       className="lumina-popover fixed z-50 w-52 rounded-2xl p-1.5 animate-lumina-fade select-none"
     >
@@ -111,22 +117,24 @@ export function ContextMenu({
             <span>新标签页打开</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              onToggleStar(target.bookmark.id);
-              onClose();
-            }}
-            className={itemClass}
-            style={{ color: 'var(--text-primary)' }}
-          >
-            <Star
-              className={`w-4 h-4 ${
-                isStarred ? 'fill-amber-400 text-amber-400' : 'text-slate-400'
-              }`}
-            />
-            <span>{isStarred ? '取消星标常用' : '加入星标常用'}</span>
-          </button>
+          {!isExternalTarget && (
+            <button
+              type="button"
+              onClick={() => {
+                onToggleStar(target.bookmark.id);
+                onClose();
+              }}
+              className={itemClass}
+              style={{ color: 'var(--text-primary)' }}
+            >
+              <Star
+                className={`w-4 h-4 ${
+                  isStarred ? 'fill-amber-400 text-amber-400' : 'text-slate-400'
+                }`}
+              />
+              <span>{isStarred ? '取消星标常用' : '加入星标常用'}</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -141,32 +149,36 @@ export function ContextMenu({
             <span>复制网址链接</span>
           </button>
 
-          <div className="my-1 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
+          {!isExternalTarget && (
+            <>
+              <div className="my-1 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
 
-          <button
-            type="button"
-            onClick={() => {
-              onEditBookmark(target.bookmark);
-              onClose();
-            }}
-            className={itemClass}
-            style={{ color: 'var(--text-primary)' }}
-          >
-            <Pencil className="w-4 h-4 text-indigo-500" />
-            <span>编辑书签</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onEditBookmark(target.bookmark);
+                  onClose();
+                }}
+                className={itemClass}
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <Pencil className="w-4 h-4 text-indigo-500" />
+                <span>编辑书签</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              onDeleteBookmark(target.bookmark);
-              onClose();
-            }}
-            className={`${itemClass} text-rose-600 hover:bg-rose-50`}
-          >
-            <Trash2 className="w-4 h-4" />
-            <span>删除书签</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteBookmark(target.bookmark);
+                  onClose();
+                }}
+                className={`${itemClass} text-rose-600 hover:bg-rose-50`}
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>删除书签</span>
+              </button>
+            </>
+          )}
         </>
       )}
 
@@ -191,33 +203,37 @@ export function ContextMenu({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => {
-              onAddBookmarkInFolder(target.category.id);
-              onClose();
-            }}
-            className={itemClass}
-            style={{ color: 'var(--text-primary)' }}
-          >
-            <BookmarkPlus className="w-4 h-4 text-indigo-500" />
-            <span>在此大类添加书签</span>
-          </button>
+          {!isExternalTarget && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  onAddBookmarkInFolder(target.category.id);
+                  onClose();
+                }}
+                className={itemClass}
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <BookmarkPlus className="w-4 h-4 text-indigo-500" />
+                <span>在此大类添加书签</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              onAddSubFolder(target.category.id);
-              onClose();
-            }}
-            className={itemClass}
-            style={{ color: 'var(--text-primary)' }}
-          >
-            <FolderPlus className="w-4 h-4 text-sky-500" />
-            <span>新建小类子分组</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onAddSubFolder(target.category.id);
+                  onClose();
+                }}
+                className={itemClass}
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <FolderPlus className="w-4 h-4 text-sky-500" />
+                <span>新建小类子分组</span>
+              </button>
 
-          <div className="my-1 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
+              <div className="my-1 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
+            </>
+          )}
 
           <button
             type="button"
@@ -232,49 +248,53 @@ export function ContextMenu({
             <span>自定义图标与配色</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              onRenameFolder(target.category.id, target.category.title);
-              onClose();
-            }}
-            className={itemClass}
-            style={{ color: 'var(--text-primary)' }}
-          >
-            <Pencil className="w-4 h-4 text-slate-400" />
-            <span>重命名大类</span>
-          </button>
+          {!isExternalTarget && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  onRenameFolder(target.category.id, target.category.title);
+                  onClose();
+                }}
+                className={itemClass}
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <Pencil className="w-4 h-4 text-slate-400" />
+                <span>重命名大类</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              onHideFolder(target.category.id, target.category.title);
-              onClose();
-            }}
-            className={itemClass}
-            style={{ color: 'var(--text-primary)' }}
-          >
-            <EyeOff className="w-4 h-4 text-slate-400" />
-            <span>在首页隐藏此大类</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onHideFolder(target.category.id, target.category.title);
+                  onClose();
+                }}
+                className={itemClass}
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <EyeOff className="w-4 h-4 text-slate-400" />
+                <span>在首页隐藏此大类</span>
+              </button>
 
-          <div className="my-1 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
+              <div className="my-1 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
 
-          <button
-            type="button"
-            onClick={() => {
-              onDeleteFolder(
-                target.category.id,
-                target.category.title,
-                target.category.totalBookmarks
-              );
-              onClose();
-            }}
-            className={`${itemClass} text-rose-600 hover:bg-rose-50`}
-          >
-            <Trash2 className="w-4 h-4" />
-            <span>删除大类文件夹</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteFolder(
+                    target.category.id,
+                    target.category.title,
+                    target.category.totalBookmarks
+                  );
+                  onClose();
+                }}
+                className={`${itemClass} text-rose-600 hover:bg-rose-50`}
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>删除大类文件夹</span>
+              </button>
+            </>
+          )}
         </>
       )}
 
@@ -295,62 +315,66 @@ export function ContextMenu({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => {
-              onAddBookmarkInFolder(target.subGroup.id);
-              onClose();
-            }}
-            className={itemClass}
-            style={{ color: 'var(--text-primary)' }}
-          >
-            <BookmarkPlus className="w-4 h-4 text-indigo-500" />
-            <span>在此小类添加书签</span>
-          </button>
+          {!isExternalTarget && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  onAddBookmarkInFolder(target.subGroup.id);
+                  onClose();
+                }}
+                className={itemClass}
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <BookmarkPlus className="w-4 h-4 text-indigo-500" />
+                <span>在此小类添加书签</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              onRenameFolder(target.subGroup.id, target.subGroup.title);
-              onClose();
-            }}
-            className={itemClass}
-            style={{ color: 'var(--text-primary)' }}
-          >
-            <Pencil className="w-4 h-4 text-slate-400" />
-            <span>重命名小类</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onRenameFolder(target.subGroup.id, target.subGroup.title);
+                  onClose();
+                }}
+                className={itemClass}
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <Pencil className="w-4 h-4 text-slate-400" />
+                <span>重命名小类</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              onHideFolder(target.subGroup.id, target.subGroup.displayTitle);
-              onClose();
-            }}
-            className={itemClass}
-            style={{ color: 'var(--text-primary)' }}
-          >
-            <EyeOff className="w-4 h-4 text-slate-400" />
-            <span>在首页隐藏此小类</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onHideFolder(target.subGroup.id, target.subGroup.displayTitle);
+                  onClose();
+                }}
+                className={itemClass}
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <EyeOff className="w-4 h-4 text-slate-400" />
+                <span>在首页隐藏此小类</span>
+              </button>
 
-          <div className="my-1 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
+              <div className="my-1 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
 
-          <button
-            type="button"
-            onClick={() => {
-              onDeleteFolder(
-                target.subGroup.id,
-                target.subGroup.displayTitle,
-                target.subGroup.bookmarks.length
-              );
-              onClose();
-            }}
-            className={`${itemClass} text-rose-600 hover:bg-rose-50`}
-          >
-            <Trash2 className="w-4 h-4" />
-            <span>删除小类文件夹</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteFolder(
+                    target.subGroup.id,
+                    target.subGroup.displayTitle,
+                    target.subGroup.bookmarks.length
+                  );
+                  onClose();
+                }}
+                className={`${itemClass} text-rose-600 hover:bg-rose-50`}
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>删除小类文件夹</span>
+              </button>
+            </>
+          )}
         </>
       )}
     </div>

@@ -111,6 +111,11 @@
   box-shadow: var(--shadow-section);
 }
 
+.lumina-section-virtual {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
+}
+
 .lumina-card {
   background: var(--surface-card);
   border: 1px solid var(--border-card);

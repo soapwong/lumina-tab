@@ -1,10 +1,12 @@
-import { useState, type DragEvent, type MouseEvent } from 'react';
+import { memo, useState, type DragEvent, type MouseEvent } from 'react';
 import { Check, MoreHorizontal, Star } from 'lucide-react';
 import type { BookmarkItem } from '../types/bookmark';
 import type { CardDensity } from '../types/settings';
 import { useBookmarkStore } from '../store/useBookmarkStore';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { FaviconAvatar } from './FaviconAvatar';
+
+export type BookmarkDragContext = 'native' | 'starred' | 'readonly';
 
 interface BookmarkCardProps {
   bookmark: BookmarkItem;
@@ -14,9 +16,10 @@ interface BookmarkCardProps {
   onOpenMenuButton: (e: MouseEvent, bookmark: BookmarkItem) => void;
   compactPill?: boolean;
   shortcutNumber?: number;
+  dragContext?: BookmarkDragContext;
 }
 
-export function BookmarkCard({
+export const BookmarkCard = memo(function BookmarkCard({
   bookmark,
   density,
   openInNewTab,
@@ -24,23 +27,35 @@ export function BookmarkCard({
   onOpenMenuButton,
   compactPill = false,
   shortcutNumber,
+  dragContext = 'native',
 }: BookmarkCardProps) {
-  const dragPayload = useBookmarkStore((s) => s.dragPayload);
-  const setDragPayload = useBookmarkStore((s) => s.setDragPayload);
-  const moveNode = useBookmarkStore((s) => s.moveNode);
-  const batchMode = useBookmarkStore((s) => s.batchMode);
-  const selectedBookmarkIds = useBookmarkStore((s) => s.selectedBookmarkIds);
-  const toggleSelectBookmark = useBookmarkStore((s) => s.toggleSelectBookmark);
-  const starredIds = useSettingsStore((s) => s.settings.starredBookmarkIds);
+  const isExternal = bookmark.id.startsWith('ext_');
+  const effectiveDragContext: BookmarkDragContext = isExternal ? 'readonly' : dragContext;
+
+  // Atomic primitive/boolean selectors — zero cascade across 2,500 cards!
+  const isStarred = useSettingsStore((s) => s.starredSet.has(bookmark.id));
   const customMeta = useSettingsStore((s) => s.settings.bookmarkMeta[bookmark.id]);
   const toggleStarBookmark = useSettingsStore((s) => s.toggleStarBookmark);
+  const reorderStarredBookmarks = useSettingsStore((s) => s.reorderStarredBookmarks);
   const recordBookmarkVisit = useSettingsStore((s) => s.recordBookmarkVisit);
 
+  const batchMode = useBookmarkStore((s) => s.batchMode);
+  const isSelected = useBookmarkStore(
+    (s) => s.batchMode && !isExternal && s.selectedSet.has(bookmark.id)
+  );
+  const isBeingDragged = useBookmarkStore(
+    (s) =>
+      (s.dragPayload?.kind === 'bookmark' || s.dragPayload?.kind === 'starred') &&
+      s.dragPayload.id === bookmark.id
+  );
+  const setDragPayload = useBookmarkStore((s) => s.setDragPayload);
+  const moveNode = useBookmarkStore((s) => s.moveNode);
+  const toggleSelectBookmark = useBookmarkStore((s) => s.toggleSelectBookmark);
+  const showToast = useBookmarkStore((s) => s.showToast);
+
   const [dropSide, setDropSide] = useState<'before' | 'after' | null>(null);
-  const isStarred = starredIds.includes(bookmark.id);
-  const isExternal = bookmark.id.startsWith('ext_');
-  const isSelected = batchMode && !isExternal && selectedBookmarkIds.includes(bookmark.id);
-  const isBeingDragged = dragPayload?.kind === 'bookmark' && dragPayload.id === bookmark.id;
+
+  const canDrag = !batchMode && effectiveDragContext !== 'readonly';
 
   const handleCardClick = (e: MouseEvent<HTMLAnchorElement>) => {
     if (batchMode) {
@@ -55,9 +70,13 @@ export function BookmarkCard({
   };
 
   const handleDragStart = (e: DragEvent<HTMLAnchorElement>) => {
+    if (!canDrag) {
+      e.preventDefault();
+      return;
+    }
     e.stopPropagation();
     const payload = {
-      kind: 'bookmark' as const,
+      kind: effectiveDragContext === 'starred' ? ('starred' as const) : ('bookmark' as const),
       id: bookmark.id,
       parentId: bookmark.parentId,
       index: bookmark.index,
@@ -70,9 +89,14 @@ export function BookmarkCard({
   };
 
   const handleDragOver = (e: DragEvent<HTMLAnchorElement>) => {
-    if (!dragPayload || dragPayload.kind !== 'bookmark' || dragPayload.id === bookmark.id) {
-      return;
-    }
+    if (effectiveDragContext === 'readonly') return;
+    const dragPayload = useBookmarkStore.getState().dragPayload;
+    if (!dragPayload || dragPayload.id === bookmark.id) return;
+
+    const validNative = effectiveDragContext === 'native' && dragPayload.kind === 'bookmark';
+    const validStarred = effectiveDragContext === 'starred' && dragPayload.kind === 'starred';
+    if (!validNative && !validStarred) return;
+
     e.preventDefault();
     e.stopPropagation();
     e.dataTransfer.dropEffect = 'move';
@@ -86,18 +110,29 @@ export function BookmarkCard({
   };
 
   const handleDrop = (e: DragEvent<HTMLAnchorElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
+    if (effectiveDragContext === 'readonly') return;
+    const dragPayload = useBookmarkStore.getState().dragPayload;
     const side = dropSide ?? 'after';
     setDropSide(null);
+    if (!dragPayload || dragPayload.id === bookmark.id) return;
 
-    if (!dragPayload || dragPayload.kind !== 'bookmark' || dragPayload.id === bookmark.id) {
+    // Starred strip: reorder starredBookmarkIds ONLY (never touch native folders!)
+    if (effectiveDragContext === 'starred' && dragPayload.kind === 'starred') {
+      e.preventDefault();
+      e.stopPropagation();
+      setDragPayload(null);
+      reorderStarredBookmarks(dragPayload.id, bookmark.id, side);
+      showToast('已调整星标排序', 'info');
       return;
     }
 
+    if (effectiveDragContext !== 'native' || dragPayload.kind !== 'bookmark') return;
+
+    e.preventDefault();
+    e.stopPropagation();
+
     const targetIndex = side === 'before' ? bookmark.index : bookmark.index + 1;
     const sameParent = dragPayload.parentId === bookmark.parentId;
-    // Skip no-op drop on immediate adjacent gap
     if (sameParent && (targetIndex === dragPayload.index || targetIndex === dragPayload.index + 1)) {
       setDragPayload(null);
       return;
@@ -116,24 +151,29 @@ export function BookmarkCard({
     setDragPayload(null);
   };
 
+  const tooltip = [bookmark.title, customMeta?.note, bookmark.url].filter(Boolean).join('\n');
+
   if (compactPill) {
     return (
       <a
         href={bookmark.url}
         target={openInNewTab ? '_blank' : '_self'}
         rel={openInNewTab ? 'noopener noreferrer' : undefined}
-        draggable={!batchMode}
+        draggable={canDrag}
         onClick={handleCardClick}
         onDragStart={handleDragStart}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         onDragEnd={handleDragEnd}
-        onContextMenu={(e) => onContextMenu(e, bookmark)}
-        title={`${bookmark.title}\n${bookmark.url}`}
+        onContextMenu={(e) => {
+          if (isExternal) return;
+          onContextMenu(e, bookmark);
+        }}
+        title={tooltip}
         className={`lumina-card group relative inline-flex items-center gap-2.5 px-3 py-2 rounded-xl text-left max-w-[220px] no-underline cursor-pointer ${
           isBeingDragged ? 'opacity-40 scale-95' : ''
-        }`}
+        } ${isSelected ? 'ring-2 ring-indigo-500 bg-indigo-50/60' : ''}`}
       >
         {dropSide === 'before' && (
           <span
@@ -161,7 +201,7 @@ export function BookmarkCard({
         >
           {bookmark.title}
         </span>
-        {isStarred && (
+        {isStarred && effectiveDragContext !== 'starred' && (
           <Star className="w-3 h-3 shrink-0 fill-amber-400 text-amber-400" />
         )}
         {shortcutNumber !== undefined && shortcutNumber >= 1 && shortcutNumber <= 9 && (
@@ -193,7 +233,7 @@ export function BookmarkCard({
       href={bookmark.url}
       target={openInNewTab ? '_blank' : '_self'}
       rel={openInNewTab ? 'noopener noreferrer' : undefined}
-      draggable={!batchMode && !isExternal}
+      draggable={canDrag}
       onClick={handleCardClick}
       onDragStart={handleDragStart}
       onDragOver={handleDragOver}
@@ -204,12 +244,11 @@ export function BookmarkCard({
         if (isExternal) return;
         onContextMenu(e, bookmark);
       }}
-      title={[bookmark.title, customMeta?.note, bookmark.url].filter(Boolean).join('\n')}
+      title={tooltip}
       className={`lumina-card group relative flex items-center min-w-0 no-underline cursor-pointer ${paddingClass} ${
         isBeingDragged ? 'opacity-40 scale-[0.97]' : ''
       } ${isSelected ? 'ring-2 ring-indigo-500 bg-indigo-50/60' : ''}`}
     >
-      {/* Insertion Indicator Bar */}
       {dropSide === 'before' && (
         <span
           className="pointer-events-none absolute -left-[6px] top-2 bottom-2 w-[3px] rounded-full z-10 shadow-sm"
@@ -275,7 +314,6 @@ export function BookmarkCard({
         </span>
       ) : !isExternal ? (
         <>
-          {/* Subtle hover micro-actions (Star + More Menu) */}
           <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-150 bg-white/92 backdrop-blur-sm rounded-lg px-0.5 py-0.5 shadow-sm border border-black/[0.06]">
             <button
               type="button"
@@ -284,6 +322,7 @@ export function BookmarkCard({
                 e.stopPropagation();
                 toggleStarBookmark(bookmark.id);
               }}
+              aria-label={isStarred ? '取消星标置顶' : '加入星标常用'}
               title={isStarred ? '取消星标置顶' : '加入星标常用'}
               className="p-1 rounded-md hover:bg-amber-50 transition-colors cursor-pointer"
             >
@@ -300,6 +339,7 @@ export function BookmarkCard({
                 e.stopPropagation();
                 onOpenMenuButton(e, bookmark);
               }}
+              aria-label="更多操作"
               title="更多操作（编辑 / 删除）"
               className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
             >
@@ -307,7 +347,6 @@ export function BookmarkCard({
             </button>
           </div>
 
-          {/* Persistent tiny amber indicator when starred (hidden on hover since full controls appear) */}
           {isStarred && (
             <Star className="w-3 h-3 shrink-0 fill-amber-400 text-amber-400 group-hover:opacity-0 transition-opacity" />
           )}
@@ -315,4 +354,4 @@ export function BookmarkCard({
       ) : null}
     </a>
   );
-}
+});

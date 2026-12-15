@@ -1,4 +1,4 @@
-import { useState, type DragEvent, type MouseEvent } from 'react';
+import { memo, useState, type DragEvent, type MouseEvent } from 'react';
 import { ChevronRight, ExternalLink, Folder, MoreHorizontal, Plus } from 'lucide-react';
 import type { BookmarkItem, SubGroupNode } from '../types/bookmark';
 import type { CardDensity } from '../types/settings';
@@ -10,23 +10,25 @@ interface SubGroupBlockProps {
   accentColor: string;
   density: CardDensity;
   openInNewTab: boolean;
+  readonly?: boolean;
   onBookmarkContextMenu: (e: MouseEvent, bookmark: BookmarkItem) => void;
   onSubGroupContextMenu: (e: MouseEvent, subGroup: SubGroupNode) => void;
   onAddBookmark: (folderId: string) => void;
   onOpenAllBookmarks: (bookmarks: BookmarkItem[], label: string) => void;
 }
 
-export function SubGroupBlock({
+export const SubGroupBlock = memo(function SubGroupBlock({
   subGroup,
   accentColor,
   density,
   openInNewTab,
+  readonly = false,
   onBookmarkContextMenu,
   onSubGroupContextMenu,
   onAddBookmark,
   onOpenAllBookmarks,
 }: SubGroupBlockProps) {
-  const dragPayload = useBookmarkStore((s) => s.dragPayload);
+  const isReadOnly = readonly || subGroup.id.startsWith('ext_');
   const setDragPayload = useBookmarkStore((s) => s.setDragPayload);
   const moveNode = useBookmarkStore((s) => s.moveNode);
   const [isDragOver, setIsDragOver] = useState(false);
@@ -39,6 +41,8 @@ export function SubGroupBlock({
         : 'bookmark-grid-comfortable';
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
+    if (isReadOnly) return;
+    const dragPayload = useBookmarkStore.getState().dragPayload;
     if (!dragPayload || dragPayload.kind !== 'bookmark') return;
     e.preventDefault();
     e.stopPropagation();
@@ -53,10 +57,12 @@ export function SubGroupBlock({
   };
 
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    setIsDragOver(false);
+    if (isReadOnly) return;
+    const dragPayload = useBookmarkStore.getState().dragPayload;
+    if (!dragPayload || dragPayload.kind !== 'bookmark') return;
     e.preventDefault();
     e.stopPropagation();
-    setIsDragOver(false);
-    if (!dragPayload || dragPayload.kind !== 'bookmark') return;
     const movingId = dragPayload.id;
     const movingTitle = dragPayload.title;
     setDragPayload(null);
@@ -80,7 +86,9 @@ export function SubGroupBlock({
     >
       {/* Sub-group header */}
       <div
-        onContextMenu={(e) => onSubGroupContextMenu(e, subGroup)}
+        onContextMenu={(e) => {
+          if (!isReadOnly) onSubGroupContextMenu(e, subGroup);
+        }}
         className="group/sub flex items-center justify-between gap-2 mb-2.5 select-none"
       >
         <div className="flex items-center gap-2 min-w-0">
@@ -135,25 +143,30 @@ export function SubGroupBlock({
               打开全部
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => onAddBookmark(subGroup.id)}
-            title={`在「${subGroup.title}」中添加书签`}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11.5px] font-medium hover:bg-black/[0.05] transition-colors cursor-pointer"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            <Plus className="w-3 h-3" />
-            添加
-          </button>
-          <button
-            type="button"
-            onClick={(e) => onSubGroupContextMenu(e, subGroup)}
-            title="管理小类（重命名 / 隐藏 / 删除）"
-            className="p-1 rounded-lg hover:bg-black/[0.05] transition-colors cursor-pointer"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            <MoreHorizontal className="w-3.5 h-3.5" />
-          </button>
+          {!isReadOnly && (
+            <>
+              <button
+                type="button"
+                onClick={() => onAddBookmark(subGroup.id)}
+                title={`在「${subGroup.title}」中添加书签`}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11.5px] font-medium hover:bg-black/[0.05] transition-colors cursor-pointer"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                <Plus className="w-3 h-3" />
+                添加
+              </button>
+              <button
+                type="button"
+                onClick={(e) => onSubGroupContextMenu(e, subGroup)}
+                aria-label="管理小类"
+                title="管理小类（重命名 / 隐藏 / 删除）"
+                className="p-1 rounded-lg hover:bg-black/[0.05] transition-colors cursor-pointer"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <MoreHorizontal className="w-3.5 h-3.5" />
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -166,12 +179,13 @@ export function SubGroupBlock({
               bookmark={bm}
               density={density}
               openInNewTab={openInNewTab}
+              dragContext={isReadOnly ? 'readonly' : 'native'}
               onContextMenu={onBookmarkContextMenu}
               onOpenMenuButton={onBookmarkContextMenu}
             />
           ))}
         </div>
-      ) : (
+      ) : !isReadOnly ? (
         <button
           type="button"
           onClick={() => onAddBookmark(subGroup.id)}
@@ -184,7 +198,7 @@ export function SubGroupBlock({
           <Plus className="w-3.5 h-3.5" />
           暂无书签 · 拖拽链接到此分组或点击添加
         </button>
-      )}
+      ) : null}
     </div>
   );
-}
+});

@@ -1,4 +1,4 @@
-import { useState, type DragEvent } from 'react';
+import { memo, useState, type DragEvent } from 'react';
 import {
   ChevronsDownUp,
   ChevronsUpDown,
@@ -25,7 +25,7 @@ interface SidebarNavProps {
   onAddCategory: () => void;
 }
 
-export function SidebarNav({
+export const SidebarNav = memo(function SidebarNav({
   categories,
   totalBookmarks,
   starredCount,
@@ -34,37 +34,42 @@ export function SidebarNav({
   onSelectCategory,
   onAddCategory,
 }: SidebarNavProps) {
-  const settings = useSettingsStore((s) => s.settings);
+  const sidebarCollapsed = useSettingsStore((s) => s.settings.sidebarCollapsed);
+  const collapsedCategoryIds = useSettingsStore((s) => s.settings.collapsedCategoryIds);
+  const categoryMeta = useSettingsStore((s) => s.settings.categoryMeta);
   const toggleSidebar = useSettingsStore((s) => s.toggleSidebar);
   const collapseAllCategories = useSettingsStore((s) => s.collapseAllCategories);
   const expandAllCategories = useSettingsStore((s) => s.expandAllCategories);
 
   const focusedCategoryId = useBookmarkStore((s) => s.focusedCategoryId);
   const activeSpyCategoryId = useBookmarkStore((s) => s.activeSpyCategoryId);
-  const dragPayload = useBookmarkStore((s) => s.dragPayload);
   const setDragPayload = useBookmarkStore((s) => s.setDragPayload);
   const moveNode = useBookmarkStore((s) => s.moveNode);
 
   const [dragOverCatId, setDragOverCatId] = useState<string | null>(null);
 
-  if (settings.sidebarCollapsed) return null;
+  if (sidebarCollapsed) return null;
 
   const allCollapsed =
     categories.length > 0 &&
-    categories.every((c) => settings.collapsedCategoryIds.includes(c.id));
+    categories.every((c) => collapsedCategoryIds.includes(c.id));
 
-  const handleCatDragOver = (e: DragEvent<HTMLDivElement>, catId: string) => {
+  const handleCatDragOver = (e: DragEvent<HTMLDivElement>, cat: CategoryNode) => {
+    if (cat.rootId === '__external__') return;
+    const dragPayload = useBookmarkStore.getState().dragPayload;
     if (!dragPayload || dragPayload.kind !== 'bookmark') return;
     e.preventDefault();
     e.stopPropagation();
-    setDragOverCatId(catId);
+    setDragOverCatId(cat.id);
   };
 
   const handleCatDrop = (e: DragEvent<HTMLDivElement>, cat: CategoryNode) => {
+    setDragOverCatId(null);
+    if (cat.rootId === '__external__') return;
+    const dragPayload = useBookmarkStore.getState().dragPayload;
+    if (!dragPayload || dragPayload.kind !== 'bookmark') return;
     e.preventDefault();
     e.stopPropagation();
-    setDragOverCatId(null);
-    if (!dragPayload || dragPayload.kind !== 'bookmark') return;
     const movingId = dragPayload.id;
     const movingTitle = dragPayload.title;
     setDragPayload(null);
@@ -73,7 +78,6 @@ export function SidebarNav({
 
   return (
     <aside className="hidden lg:flex flex-col w-[236px] shrink-0 sticky top-[78px] self-start max-h-[calc(100vh-98px)] lumina-glass-sidebar rounded-[22px] p-3 select-none">
-      {/* Sidebar header */}
       <div className="flex items-center justify-between px-2 pt-0.5 pb-2.5">
         <span
           className="text-[11.5px] font-semibold uppercase tracking-wider"
@@ -89,6 +93,7 @@ export function SidebarNav({
                 ? expandAllCategories()
                 : collapseAllCategories(categories.map((c) => c.id))
             }
+            aria-label={allCollapsed ? '全部展开大类' : '全部折叠大类'}
             title={allCollapsed ? '全部展开大类' : '全部折叠大类'}
             className="p-1.5 rounded-lg hover:bg-black/[0.05] transition-colors cursor-pointer"
             style={{ color: 'var(--text-muted)' }}
@@ -102,6 +107,7 @@ export function SidebarNav({
           <button
             type="button"
             onClick={toggleSidebar}
+            aria-label="收起左侧导航栏"
             title="收起左侧导航栏"
             className="p-1.5 rounded-lg hover:bg-black/[0.05] transition-colors cursor-pointer"
             style={{ color: 'var(--text-muted)' }}
@@ -111,7 +117,7 @@ export function SidebarNav({
         </div>
       </div>
 
-      {/* Overview & Starred */}
+      {/* Overview, Starred & Recent */}
       <div className="space-y-1 pb-2.5 mb-2.5 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
         <button
           type="button"
@@ -191,16 +197,17 @@ export function SidebarNav({
       {/* Scrollable category anchor items */}
       <nav className="flex-1 overflow-y-auto space-y-0.5 pr-0.5">
         {categories.map((cat) => {
-          const customMeta = settings.categoryMeta[cat.id];
+          const customMeta = categoryMeta[cat.id];
           const accent = ACCENT_PALETTE[getCategoryAccentKey(cat.id, customMeta?.accent)];
           const isFocused = focusedCategoryId === cat.id;
           const isSpied = focusedCategoryId === null && activeSpyCategoryId === cat.id;
           const isDragOver = dragOverCatId === cat.id;
+          const isExternal = cat.rootId === '__external__';
 
           return (
             <div
               key={cat.id}
-              onDragOver={(e) => handleCatDragOver(e, cat.id)}
+              onDragOver={(e) => handleCatDragOver(e, cat)}
               onDragLeave={() => setDragOverCatId(null)}
               onDrop={(e) => handleCatDrop(e, cat)}
               className={`group/item relative flex items-center rounded-xl transition-all ${
@@ -224,7 +231,11 @@ export function SidebarNav({
               <button
                 type="button"
                 onClick={() => onSelectCategory(cat.id, false)}
-                title={`定位到「${cat.title}」（可拖拽书签到此归类）`}
+                title={
+                  isExternal
+                    ? `定位到「${cat.title}」（外部导入只读）`
+                    : `定位到「${cat.title}」（可拖拽书签到此归类）`
+                }
                 className="flex-1 flex items-center gap-2.5 min-w-0 px-2.5 py-2 text-left text-[13px] cursor-pointer"
               >
                 {customMeta?.emoji ? (
@@ -245,7 +256,6 @@ export function SidebarNav({
                 </span>
               </button>
 
-              {/* Count pill (switches to Focus Filter button on hover!) */}
               <div className="pr-2 shrink-0 flex items-center">
                 <span className="text-[11px] tabular-nums opacity-60 group-hover/item:hidden">
                   {cat.totalBookmarks}
@@ -256,6 +266,7 @@ export function SidebarNav({
                     e.stopPropagation();
                     onSelectCategory(cat.id, !isFocused);
                   }}
+                  aria-label={isFocused ? '恢复显示全部大类' : '仅聚焦查看此大类'}
                   title={isFocused ? '恢复显示全部大类' : '仅聚焦查看此大类'}
                   className={`hidden group-hover/item:inline-flex items-center justify-center p-1 rounded-md hover:bg-black/[0.08] cursor-pointer ${
                     isFocused ? 'text-indigo-600' : 'text-slate-500'
@@ -269,7 +280,6 @@ export function SidebarNav({
         })}
       </nav>
 
-      {/* Add Category Footer */}
       <div className="pt-2.5 mt-2.5 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
         <button
           type="button"
@@ -283,4 +293,4 @@ export function SidebarNav({
       </div>
     </aside>
   );
-}
+});

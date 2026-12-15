@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   BookmarkPlus,
   Check,
@@ -29,16 +29,28 @@ interface TopBarProps {
   isExtensionEnv: boolean;
   onAddBookmark: () => void;
   onAddCategory: () => void;
+  onSearchInteract: () => void;
 }
 
-export function TopBar({
+export const TopBar = memo(function TopBar({
   categoryCount,
   bookmarkCount,
   isExtensionEnv,
   onAddBookmark,
   onAddCategory,
+  onSearchInteract,
 }: TopBarProps) {
-  const settings = useSettingsStore((s) => s.settings);
+  // Atomic selectors — bookmarkVisits changes never re-render TopBar!
+  const canvasWidth = useSettingsStore((s) => s.settings.canvasWidth);
+  const sidebarCollapsed = useSettingsStore((s) => s.settings.sidebarCollapsed);
+  const subCategoryViewMode = useSettingsStore((s) => s.settings.subCategoryViewMode);
+  const searchEngine = useSettingsStore((s) => s.settings.searchEngine);
+  const customSearchSources = useSettingsStore((s) => s.settings.customSearchSources);
+  const searchSourceOrder = useSettingsStore((s) => s.settings.searchSourceOrder);
+  const searchHistory = useSettingsStore((s) => s.settings.searchHistory);
+  const enableSearchHistory = useSettingsStore((s) => s.settings.enableSearchHistory);
+  const openInNewTab = useSettingsStore((s) => s.settings.openInNewTab);
+
   const setSubCategoryViewMode = useSettingsStore((s) => s.setSubCategoryViewMode);
   const setSearchEngine = useSettingsStore((s) => s.setSearchEngine);
   const toggleSidebar = useSettingsStore((s) => s.toggleSidebar);
@@ -61,14 +73,16 @@ export function TopBar({
   const addMenuRef = useRef<HTMLDivElement>(null);
   const searchFormRef = useRef<HTMLFormElement>(null);
 
-  const allSources = getAllSearchSources(settings.customSearchSources, settings.searchSourceOrder);
-  const activeEngine = getSearchEngineConfig(
-    settings.searchEngine,
-    settings.customSearchSources,
-    settings.searchSourceOrder
+  const allSources = useMemo(
+    () => getAllSearchSources(customSearchSources, searchSourceOrder),
+    [customSearchSources, searchSourceOrder]
   );
-  const videoEngines = allSources.filter((e) => e.group === 'video');
-  const webEngines = allSources.filter((e) => e.group === 'web');
+  const activeEngine = getSearchEngineConfig(searchEngine, customSearchSources, searchSourceOrder);
+  const videoEngines = useMemo(() => allSources.filter((e) => e.group === 'video'), [allSources]);
+  const webEngines = useMemo(() => allSources.filter((e) => e.group === 'web'), [allSources]);
+
+  const isMac =
+    typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.userAgent);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -93,7 +107,7 @@ export function TopBar({
     recordSearchHistory(q);
     setSearchFocused(false);
     const url = activeEngine.urlTemplate.replace('{q}', encodeURIComponent(q));
-    if (settings.openInNewTab) {
+    if (openInNewTab) {
       window.open(url, '_blank', 'noopener,noreferrer');
     } else {
       window.location.href = url;
@@ -103,22 +117,23 @@ export function TopBar({
   const showHistoryPopover =
     searchFocused &&
     !inlineSearch.trim() &&
-    settings.enableSearchHistory &&
-    settings.searchHistory.length > 0;
+    enableSearchHistory &&
+    searchHistory.length > 0;
 
   return (
     <header className="sticky top-0 z-30 lumina-glass-topbar">
       <div
         className={`${
-          settings.canvasWidth === 'wide' ? 'max-w-none' : 'max-w-[1620px]'
-        } mx-auto px-4 sm:px-6 h-[64px] flex items-center justify-between gap-3`}
+          canvasWidth === 'wide' ? 'max-w-none' : 'max-w-[1620px]'
+        } mx-auto px-4 sm:px-6 h-[64px] flex items-center justify-between gap-2.5 sm:gap-3`}
       >
         {/* Left: Brand + Sidebar reopen */}
         <div className="flex items-center gap-2.5 shrink-0">
-          {settings.sidebarCollapsed && (
+          {sidebarCollapsed && (
             <button
               type="button"
               onClick={toggleSidebar}
+              aria-label="展开左侧大类导航"
               title="展开左侧大类导航"
               className="hidden lg:inline-flex p-2 rounded-xl hover:bg-black/[0.05] transition-colors cursor-pointer"
               style={{ color: 'var(--text-secondary)' }}
@@ -133,7 +148,7 @@ export function TopBar({
               alt="Lumina Tab"
               className="w-8 h-8 rounded-[10px] shadow-xs"
             />
-            <div className="hidden sm:block leading-tight">
+            <div className="hidden md:block leading-tight">
               <div className="flex items-center gap-1.5">
                 <span
                   className="text-[14.5px] font-bold tracking-tight"
@@ -157,16 +172,15 @@ export function TopBar({
           </div>
         </div>
 
-        {/* Center: Unified Search Bar */}
+        {/* Center: Unified Search Bar (retains generous width even at 800px!) */}
         <form
           ref={searchFormRef}
           onSubmit={handleSearchSubmit}
-          className="relative flex-1 max-w-[540px] flex items-center rounded-2xl border transition-all focus-within:ring-2"
+          className="relative flex-1 min-w-[200px] max-w-[540px] flex items-center rounded-2xl border transition-all focus-within:ring-2"
           style={{
             backgroundColor: 'var(--surface-card)',
             borderColor: 'var(--border-card)',
             boxShadow: 'var(--shadow-card)',
-            // CSS ring color synced with theme
             ['--tw-ring-color' as string]: 'var(--accent-ring)',
           }}
         >
@@ -291,7 +305,7 @@ export function TopBar({
           </div>
 
           <span
-            className="w-px h-4 mx-1"
+            className="w-px h-4 mx-1 shrink-0"
             style={{ backgroundColor: 'var(--border-subtle)' }}
           />
 
@@ -302,8 +316,14 @@ export function TopBar({
           <input
             type="text"
             value={inlineSearch}
-            onFocus={() => setSearchFocused(true)}
-            onChange={(e) => setInlineSearch(e.target.value)}
+            onFocus={() => {
+              setSearchFocused(true);
+              onSearchInteract();
+            }}
+            onChange={(e) => {
+              onSearchInteract();
+              setInlineSearch(e.target.value);
+            }}
             placeholder={
               activeEngine.group === 'video'
                 ? `搜索收藏夹，或回车去 ${activeEngine.shortLabel} 搜视频...`
@@ -317,7 +337,8 @@ export function TopBar({
             <button
               type="button"
               onClick={() => setInlineSearch('')}
-              className="p-1.5 mr-1.5 rounded-lg hover:bg-black/[0.05] cursor-pointer"
+              aria-label="清除搜索"
+              className="p-1.5 mr-1.5 rounded-lg hover:bg-black/[0.05] cursor-pointer shrink-0"
               style={{ color: 'var(--text-muted)' }}
               title="清除搜索"
             >
@@ -326,28 +347,22 @@ export function TopBar({
           ) : (
             <button
               type="button"
-              onClick={() => setCommandPaletteOpen(true)}
-              title={`打开快捷搜索命令面板（${
-                typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.userAgent)
-                  ? '⌘ + K'
-                  : 'Alt + K'
-              } 或 /）`}
-              className="hidden sm:inline-flex items-center gap-0.5 mr-2 px-2 py-1 rounded-lg border text-[11px] font-medium shrink-0 hover:bg-black/[0.04] transition-colors cursor-pointer"
+              onClick={() => {
+                onSearchInteract();
+                setCommandPaletteOpen(true);
+              }}
+              title={`打开快捷搜索命令面板（${isMac ? '⌘ + K' : 'Alt + K'} 或 /）`}
+              className="hidden md:inline-flex items-center gap-0.5 mr-2 px-2 py-1 rounded-lg border text-[11px] font-medium shrink-0 hover:bg-black/[0.04] transition-colors cursor-pointer whitespace-nowrap"
               style={{
                 borderColor: 'var(--border-subtle)',
                 color: 'var(--text-muted)',
                 backgroundColor: 'var(--surface-subtle)',
               }}
             >
-              <span>
-                {typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.userAgent)
-                  ? '⌘ K'
-                  : 'Alt K'}
-              </span>
+              <span>{isMac ? '⌘ K' : 'Alt K'}</span>
             </button>
           )}
 
-          {/* Recent Search History Popover */}
           {showHistoryPopover && (
             <div className="lumina-popover absolute left-0 right-0 top-[calc(100%+8px)] rounded-2xl p-3 z-50 animate-lumina-fade">
               <div className="flex items-center justify-between mb-2">
@@ -369,7 +384,7 @@ export function TopBar({
                 </button>
               </div>
               <div className="flex flex-wrap gap-1.5">
-                {settings.searchHistory.map((item) => (
+                {searchHistory.map((item) => (
                   <div
                     key={item}
                     className="inline-flex items-center rounded-xl border text-[12px] overflow-hidden"
@@ -381,6 +396,7 @@ export function TopBar({
                     <button
                       type="button"
                       onClick={() => {
+                        onSearchInteract();
                         setInlineSearch(item);
                         setSearchFocused(false);
                       }}
@@ -395,6 +411,7 @@ export function TopBar({
                         e.stopPropagation();
                         removeSearchHistoryItem(item);
                       }}
+                      aria-label={`移除搜索历史 ${item}`}
                       title="移除"
                       className="pr-2 pl-0.5 py-1 opacity-55 hover:opacity-100 cursor-pointer"
                       style={{ color: 'var(--text-muted)' }}
@@ -409,8 +426,7 @@ export function TopBar({
         </form>
 
         {/* Right: Global 1-click View Switcher + Add + Settings */}
-        <div className="flex items-center gap-2 shrink-0">
-          {/* Global Sub-Category View Mode 1-Click Switcher */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <div
             className="inline-flex items-center p-1 rounded-xl border text-[12px]"
             style={{
@@ -422,13 +438,15 @@ export function TopBar({
             <button
               type="button"
               onClick={() => setSubCategoryViewMode('tiled')}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[9px] font-semibold transition-all cursor-pointer ${
-                settings.subCategoryViewMode === 'tiled'
+              aria-label="全景平铺"
+              title="全景平铺"
+              className={`inline-flex items-center gap-1.5 px-2 xl:px-2.5 py-1 rounded-[9px] font-semibold transition-all cursor-pointer ${
+                subCategoryViewMode === 'tiled'
                   ? 'shadow-xs'
                   : 'opacity-70 hover:opacity-100'
               }`}
               style={
-                settings.subCategoryViewMode === 'tiled'
+                subCategoryViewMode === 'tiled'
                   ? {
                       backgroundColor: 'var(--surface-pill-active)',
                       color: 'var(--accent)',
@@ -437,18 +455,20 @@ export function TopBar({
               }
             >
               <LayoutGrid className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">全景平铺</span>
+              <span className="hidden xl:inline">全景平铺</span>
             </button>
             <button
               type="button"
               onClick={() => setSubCategoryViewMode('tabs')}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[9px] font-semibold transition-all cursor-pointer ${
-                settings.subCategoryViewMode === 'tabs'
+              aria-label="标签页视图"
+              title="标签页视图"
+              className={`inline-flex items-center gap-1.5 px-2 xl:px-2.5 py-1 rounded-[9px] font-semibold transition-all cursor-pointer ${
+                subCategoryViewMode === 'tabs'
                   ? 'shadow-xs'
                   : 'opacity-70 hover:opacity-100'
               }`}
               style={
-                settings.subCategoryViewMode === 'tabs'
+                subCategoryViewMode === 'tabs'
                   ? {
                       backgroundColor: 'var(--surface-pill-active)',
                       color: 'var(--accent)',
@@ -457,20 +477,20 @@ export function TopBar({
               }
             >
               <PanelTop className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">标签页</span>
+              <span className="hidden xl:inline">标签页</span>
             </button>
           </div>
 
-          {/* Add Bookmark / Category dropdown */}
           <div ref={addMenuRef} className="relative">
             <button
               type="button"
               onClick={() => setAddMenuOpen((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12.5px] font-semibold text-white shadow-xs transition-all hover:opacity-95 active:scale-[0.98] cursor-pointer"
+              aria-label="新建与整理"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-[12.5px] font-semibold text-white shadow-xs transition-all hover:opacity-95 active:scale-[0.98] cursor-pointer"
               style={{ backgroundColor: 'var(--accent)' }}
             >
               <Plus className="w-4 h-4" />
-              <span className="hidden sm:inline">新建</span>
+              <span className="hidden lg:inline">新建</span>
             </button>
 
             {addMenuOpen && (
@@ -528,12 +548,12 @@ export function TopBar({
             )}
           </div>
 
-          {/* Settings Drawer trigger */}
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
+            aria-label="外观主题与布局设置"
             title="外观主题与布局设置"
-            className="inline-flex items-center gap-1.5 p-2 sm:px-3 sm:py-2 rounded-xl border text-[12.5px] font-medium hover:bg-black/[0.04] transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 p-2 lg:px-3 lg:py-2 rounded-xl border text-[12.5px] font-medium hover:bg-black/[0.04] transition-colors cursor-pointer"
             style={{
               backgroundColor: 'var(--surface-card)',
               borderColor: 'var(--border-card)',
@@ -547,4 +567,4 @@ export function TopBar({
       </div>
     </header>
   );
-}
+});

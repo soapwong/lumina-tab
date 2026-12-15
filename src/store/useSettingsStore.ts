@@ -1,5 +1,15 @@
 import { create } from 'zustand';
-import { loadSettings, saveSettings } from '../services/storageService';
+import {
+  flushPendingVisits,
+  loadSettings,
+  sanitizeImportedSettings,
+  saveAllSplitSettings,
+  saveExternalImport,
+  savePrefs,
+  saveVisitsDebounced,
+  saveVisitsImmediate,
+  saveWallpaper,
+} from '../services/storageService';
 import type { ExternalBookmarkImport } from '../types/bookmark';
 import {
   DEFAULT_SETTINGS,
@@ -17,6 +27,7 @@ import {
 
 interface SettingsState {
   settings: UserSettings;
+  starredSet: Set<string>;
   hydrated: boolean;
   initSettings: () => Promise<void>;
   updateSettings: (partial: Partial<UserSettings>) => void;
@@ -34,6 +45,7 @@ interface SettingsState {
   unhideFolder: (folderId: string) => void;
   toggleStarBookmark: (bookmarkId: string) => void;
   starBookmarksBatch: (bookmarkIds: string[]) => void;
+  reorderStarredBookmarks: (sourceId: string, targetId: string, side: 'before' | 'after') => void;
   setCategoryMeta: (categoryId: string, meta: { emoji?: string; accent?: AccentColorKey }) => void;
   setBookmarkMeta: (bookmarkId: string, meta: BookmarkCustomMeta) => void;
   addCustomSearchSource: (source: Omit<CustomSearchSource, 'id'>) => CustomSearchSource;
@@ -46,44 +58,66 @@ interface SettingsState {
   clearBookmarkVisits: () => void;
   setExternalBookmarkImport: (data: ExternalBookmarkImport | null) => void;
   updateWebDav: (partial: Partial<WebDavConfig>) => void;
+  pruneOrphanedBookmarkData: (removedIds: string[]) => void;
   importSettingsData: (raw: Partial<UserSettings>) => void;
   resetSettings: () => void;
 }
 
-function persist(next: UserSettings): void {
-  void saveSettings(next);
-}
-
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   settings: { ...DEFAULT_SETTINGS },
+  starredSet: new Set<string>(),
   hydrated: false,
 
   initSettings: async () => {
     const loaded = await loadSettings();
-    set({ settings: loaded, hydrated: true });
+    set({
+      settings: loaded,
+      starredSet: new Set(loaded.starredBookmarkIds),
+      hydrated: true,
+    });
   },
 
   updateSettings: (partial) => {
-    const next = { ...get().settings, ...partial };
-    set({ settings: next });
-    persist(next);
+    const cur = get().settings;
+    const next = { ...cur, ...partial };
+    const nextStarredSet =
+      partial.starredBookmarkIds !== undefined
+        ? new Set(next.starredBookmarkIds)
+        : get().starredSet;
+    set({ settings: next, starredSet: nextStarredSet });
+
+    // Route writes strictly to affected hot/cold keys!
+    if ('wallpaperDataUrl' in partial && partial.wallpaperDataUrl !== cur.wallpaperDataUrl) {
+      void saveWallpaper(next.wallpaperDataUrl);
+    }
+    if ('externalBookmarkImport' in partial) {
+      void saveExternalImport(next.externalBookmarkImport);
+    }
+    if ('bookmarkVisits' in partial) {
+      void saveVisitsImmediate(next.bookmarkVisits);
+    }
+    const nonBlobKeys = Object.keys(partial).some(
+      (k) => k !== 'wallpaperDataUrl' && k !== 'externalBookmarkImport' && k !== 'bookmarkVisits'
+    );
+    if (nonBlobKeys) {
+      void savePrefs(next);
+    }
   },
 
   setTheme: (theme) => {
     const next = { ...get().settings, theme };
     set({ settings: next });
-    persist(next);
+    void savePrefs(next);
   },
 
   setSubCategoryViewMode: (mode) => {
-    // Clearing individual overrides makes the one-click global switcher apply immediately everywhere
     const next: UserSettings = {
       ...get().settings,
       subCategoryViewMode: mode,
       categoryViewOverrides: {},
     };
     set({ settings: next });
-    persist(next);
+    void savePrefs(next);
   },
 
   toggleCategorySubView: (categoryId) => {
@@ -98,26 +132,26 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       },
     };
     set({ settings: next });
-    persist(next);
+    void savePrefs(next);
   },
 
   setDensity: (density) => {
     const next = { ...get().settings, density };
     set({ settings: next });
-    persist(next);
+    void savePrefs(next);
   },
 
   setSearchEngine: (searchEngine) => {
     const next = { ...get().settings, searchEngine };
     set({ settings: next });
-    persist(next);
+    void savePrefs(next);
   },
 
   toggleSidebar: () => {
     const cur = get().settings;
     const next = { ...cur, sidebarCollapsed: !cur.sidebarCollapsed };
     set({ settings: next });
-    persist(next);
+    void savePrefs(next);
   },
 
   toggleCollapseCategory: (categoryId) => {
@@ -128,19 +162,19 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       : [...cur.collapsedCategoryIds, categoryId];
     const next = { ...cur, collapsedCategoryIds };
     set({ settings: next });
-    persist(next);
+    void savePrefs(next);
   },
 
   collapseAllCategories: (ids) => {
     const next = { ...get().settings, collapsedCategoryIds: Array.from(new Set(ids)) };
     set({ settings: next });
-    persist(next);
+    void savePrefs(next);
   },
 
   expandAllCategories: () => {
     const next = { ...get().settings, collapsedCategoryIds: [] };
     set({ settings: next });
-    persist(next);
+    void savePrefs(next);
   },
 
   toggleHideRoot: (rootId) => {
@@ -151,7 +185,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       : [...cur.hiddenRootIds, rootId];
     const next = { ...cur, hiddenRootIds };
     set({ settings: next });
-    persist(next);
+    void savePrefs(next);
   },
 
   hideFolder: (folderId) => {
@@ -159,7 +193,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     if (cur.hiddenFolderIds.includes(folderId)) return;
     const next = { ...cur, hiddenFolderIds: [...cur.hiddenFolderIds, folderId] };
     set({ settings: next });
-    persist(next);
+    void savePrefs(next);
   },
 
   unhideFolder: (folderId) => {
@@ -169,26 +203,44 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       hiddenFolderIds: cur.hiddenFolderIds.filter((id) => id !== folderId),
     };
     set({ settings: next });
-    persist(next);
+    void savePrefs(next);
   },
 
   toggleStarBookmark: (bookmarkId) => {
     const cur = get().settings;
-    const exists = cur.starredBookmarkIds.includes(bookmarkId);
+    const exists = get().starredSet.has(bookmarkId);
     const starredBookmarkIds = exists
       ? cur.starredBookmarkIds.filter((id) => id !== bookmarkId)
       : [...cur.starredBookmarkIds, bookmarkId];
     const next = { ...cur, starredBookmarkIds };
-    set({ settings: next });
-    persist(next);
+    set({ settings: next, starredSet: new Set(starredBookmarkIds) });
+    void savePrefs(next);
   },
 
   starBookmarksBatch: (bookmarkIds) => {
     const cur = get().settings;
     const merged = Array.from(new Set([...cur.starredBookmarkIds, ...bookmarkIds]));
     const next = { ...cur, starredBookmarkIds: merged };
-    set({ settings: next });
-    persist(next);
+    set({ settings: next, starredSet: new Set(merged) });
+    void savePrefs(next);
+  },
+
+  reorderStarredBookmarks: (sourceId, targetId, side) => {
+    if (sourceId === targetId) return;
+    const cur = get().settings;
+    const list = [...cur.starredBookmarkIds];
+    const fromIdx = list.indexOf(sourceId);
+    const targetIdx = list.indexOf(targetId);
+    if (fromIdx === -1 || targetIdx === -1) return;
+
+    list.splice(fromIdx, 1);
+    const newTargetIdx = list.indexOf(targetId);
+    const insertAt = side === 'before' ? newTargetIdx : newTargetIdx + 1;
+    list.splice(insertAt, 0, sourceId);
+
+    const next = { ...cur, starredBookmarkIds: list };
+    set({ settings: next, starredSet: new Set(list) });
+    void savePrefs(next);
   },
 
   setCategoryMeta: (categoryId, meta) => {
@@ -205,7 +257,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       },
     };
     set({ settings: next });
-    persist(next);
+    void savePrefs(next);
   },
 
   setBookmarkMeta: (bookmarkId, meta) => {
@@ -225,7 +277,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     }
     const next: UserSettings = { ...cur, bookmarkMeta: nextMetaMap };
     set({ settings: next });
-    persist(next);
+    void savePrefs(next);
   },
 
   addCustomSearchSource: (input) => {
@@ -239,7 +291,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       customSearchSources: [...cur.customSearchSources, newSource],
     };
     set({ settings: next });
-    persist(next);
+    void savePrefs(next);
     return newSource;
   },
 
@@ -254,7 +306,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       searchEngine: nextEngine,
     };
     set({ settings: next });
-    persist(next);
+    void savePrefs(next);
   },
 
   moveSearchSource: (id, direction) => {
@@ -269,7 +321,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     [orderedIds[idx], orderedIds[swapWith]] = [orderedIds[swapWith], orderedIds[idx]];
     const next: UserSettings = { ...cur, searchSourceOrder: orderedIds };
     set({ settings: next });
-    persist(next);
+    void savePrefs(next);
   },
 
   recordSearchHistory: (rawQuery) => {
@@ -280,7 +332,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     const nextHistory = [q, ...cur.searchHistory.filter((item) => item !== q)].slice(0, 8);
     const next: UserSettings = { ...cur, searchHistory: nextHistory };
     set({ settings: next });
-    persist(next);
+    void savePrefs(next);
   },
 
   removeSearchHistoryItem: (query) => {
@@ -290,42 +342,41 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       searchHistory: cur.searchHistory.filter((item) => item !== query),
     };
     set({ settings: next });
-    persist(next);
+    void savePrefs(next);
   },
 
   clearSearchHistory: () => {
     const next: UserSettings = { ...get().settings, searchHistory: [] };
     set({ settings: next });
-    persist(next);
+    void savePrefs(next);
   },
 
   recordBookmarkVisit: (bookmarkId) => {
     const cur = get().settings;
     const prev = cur.bookmarkVisits[bookmarkId];
-    const next: UserSettings = {
-      ...cur,
-      bookmarkVisits: {
-        ...cur.bookmarkVisits,
-        [bookmarkId]: {
-          count: (prev?.count ?? 0) + 1,
-          lastAt: Date.now(),
-        },
+    const nextVisits = {
+      ...cur.bookmarkVisits,
+      [bookmarkId]: {
+        count: (prev?.count ?? 0) + 1,
+        lastAt: Date.now(),
       },
     };
+    const next: UserSettings = { ...cur, bookmarkVisits: nextVisits };
     set({ settings: next });
-    persist(next);
+    // Hot-path: writes ONLY the tiny visits key (debounced + pagehide flush)!
+    saveVisitsDebounced(nextVisits);
   },
 
   clearBookmarkVisits: () => {
     const next: UserSettings = { ...get().settings, bookmarkVisits: {} };
     set({ settings: next });
-    persist(next);
+    void saveVisitsImmediate({});
   },
 
   setExternalBookmarkImport: (externalBookmarkImport) => {
     const next: UserSettings = { ...get().settings, externalBookmarkImport };
     set({ settings: next });
-    persist(next);
+    void saveExternalImport(externalBookmarkImport);
   },
 
   updateWebDav: (partial) => {
@@ -338,22 +389,67 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       },
     };
     set({ settings: next });
-    persist(next);
+    void savePrefs(next);
+  },
+
+  pruneOrphanedBookmarkData: (removedIds) => {
+    if (removedIds.length === 0) return;
+    const removeSet = new Set(removedIds);
+    const cur = get().settings;
+
+    let prefsChanged = false;
+    let visitsChanged = false;
+
+    const nextStarred = cur.starredBookmarkIds.filter((id) => !removeSet.has(id));
+    if (nextStarred.length !== cur.starredBookmarkIds.length) prefsChanged = true;
+
+    const nextMeta = { ...cur.bookmarkMeta };
+    for (const id of removedIds) {
+      if (id in nextMeta) {
+        delete nextMeta[id];
+        prefsChanged = true;
+      }
+    }
+
+    const nextVisits = { ...cur.bookmarkVisits };
+    for (const id of removedIds) {
+      if (id in nextVisits) {
+        delete nextVisits[id];
+        visitsChanged = true;
+      }
+    }
+
+    if (!prefsChanged && !visitsChanged) return;
+
+    const next: UserSettings = {
+      ...cur,
+      starredBookmarkIds: nextStarred,
+      bookmarkMeta: nextMeta,
+      bookmarkVisits: nextVisits,
+    };
+    set({ settings: next, starredSet: new Set(nextStarred) });
+    if (prefsChanged) void savePrefs(next);
+    if (visitsChanged) void saveVisitsImmediate(nextVisits);
   },
 
   importSettingsData: (raw) => {
+    flushPendingVisits();
+    const sanitized = sanitizeImportedSettings(raw);
+    const cur = get().settings;
     const next: UserSettings = {
       ...DEFAULT_SETTINGS,
-      ...get().settings,
-      ...raw,
+      ...cur,
+      ...sanitized,
+      // Always keep local WebDAV credentials intact on import
+      webdav: cur.webdav,
     };
-    set({ settings: next });
-    persist(next);
+    set({ settings: next, starredSet: new Set(next.starredBookmarkIds) });
+    void saveAllSplitSettings(next);
   },
 
   resetSettings: () => {
     const next = { ...DEFAULT_SETTINGS };
-    set({ settings: next });
-    persist(next);
+    set({ settings: next, starredSet: new Set() });
+    void saveAllSplitSettings(next);
   },
 }));

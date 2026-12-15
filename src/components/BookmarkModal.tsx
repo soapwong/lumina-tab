@@ -8,6 +8,7 @@ import {
 } from '../types/settings';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { getCategoryAccentKey } from './CategorySection';
+import { DialogShell } from './DialogShell';
 
 export type ModalState =
   | { kind: 'add-bookmark'; defaultParentId: string }
@@ -41,7 +42,6 @@ export function BookmarkModal({
   onRenameFolder,
   onConfirmDelete,
 }: BookmarkModalProps) {
-  const settings = useSettingsStore((s) => s.settings);
   const setCategoryMeta = useSettingsStore((s) => s.setCategoryMeta);
   const setBookmarkMeta = useSettingsStore((s) => s.setBookmarkMeta);
 
@@ -56,6 +56,7 @@ export function BookmarkModal({
   useEffect(() => {
     if (!modal) return;
     setSubmitting(false);
+    const { bookmarkMeta, categoryMeta } = useSettingsStore.getState().settings;
     if (modal.kind === 'add-bookmark') {
       setTitle('');
       setUrl('');
@@ -63,7 +64,7 @@ export function BookmarkModal({
       setEmoji('');
       setParentId(modal.defaultParentId || folderOptions[0]?.id || '1');
     } else if (modal.kind === 'edit-bookmark') {
-      const bmMeta = settings.bookmarkMeta[modal.bookmark.id];
+      const bmMeta = bookmarkMeta[modal.bookmark.id];
       setTitle(modal.bookmark.title);
       setUrl(modal.bookmark.url);
       setNote(bmMeta?.note ?? '');
@@ -75,26 +76,15 @@ export function BookmarkModal({
     } else if (modal.kind === 'rename-folder') {
       setTitle(modal.currentTitle);
     } else if (modal.kind === 'customize-category') {
-      const meta = settings.categoryMeta[modal.category.id];
+      const meta = categoryMeta[modal.category.id];
       setEmoji(meta?.emoji ?? '');
       setAccent(getCategoryAccentKey(modal.category.id, meta?.accent));
     }
-  }, [modal, folderOptions, settings.categoryMeta, settings.bookmarkMeta]);
-
-  useEffect(() => {
-    if (!modal) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [modal, onClose]);
-
-  if (!modal) return null;
+  }, [modal, folderOptions]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (submitting) return;
+    if (!modal || submitting) return;
     setSubmitting(true);
     try {
       if (modal.kind === 'add-bookmark') {
@@ -142,35 +132,41 @@ export function BookmarkModal({
     'w-full rounded-xl border px-3.5 py-2.5 text-[13.5px] bg-white/90 outline-none focus:ring-2 transition-all';
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/20 backdrop-blur-[5px]"
-      onMouseDown={onClose}
+    <DialogShell
+      open={Boolean(modal)}
+      onClose={onClose}
+      labelledBy="bookmark-modal-title"
+      variant="modal"
+      panelClassName="lumina-popover w-full max-w-[440px] rounded-[24px] overflow-hidden animate-lumina-fade"
     >
-      <div
-        onMouseDown={(e) => e.stopPropagation()}
-        className="lumina-popover w-full max-w-[440px] rounded-[24px] overflow-hidden animate-lumina-fade"
-      >
-        <div
-          className="flex items-center justify-between px-5 py-4 border-b"
-          style={{ borderColor: 'var(--border-subtle)' }}
-        >
-          <h3 className="text-[15.5px] font-bold" style={{ color: 'var(--text-primary)' }}>
-            {modal.kind === 'add-bookmark' && '添加书签网址'}
-            {modal.kind === 'edit-bookmark' && '编辑书签'}
-            {modal.kind === 'add-folder' && modal.heading}
-            {modal.kind === 'rename-folder' && '重命名分类'}
-            {modal.kind === 'customize-category' && `自定义「${modal.category.title}」样式`}
-            {modal.kind === 'confirm-delete' && '确认删除'}
-          </h3>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-xl hover:bg-black/[0.05] cursor-pointer"
-            style={{ color: 'var(--text-muted)' }}
+      {modal && (
+        <>
+          <div
+            className="flex items-center justify-between px-5 py-4 border-b"
+            style={{ borderColor: 'var(--border-subtle)' }}
           >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+            <h3
+              id="bookmark-modal-title"
+              className="text-[15.5px] font-bold"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              {modal.kind === 'add-bookmark' && '添加书签网址'}
+              {modal.kind === 'edit-bookmark' && '编辑书签'}
+              {modal.kind === 'add-folder' && modal.heading}
+              {modal.kind === 'rename-folder' && '重命名分类'}
+              {modal.kind === 'customize-category' && `自定义「${modal.category.title}」样式`}
+              {modal.kind === 'confirm-delete' && '确认删除'}
+            </h3>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="关闭"
+              className="p-1.5 rounded-xl hover:bg-black/[0.05] cursor-pointer"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
           {(modal.kind === 'add-bookmark' || modal.kind === 'edit-bookmark') && (
@@ -469,7 +465,8 @@ export function BookmarkModal({
             </button>
           </div>
         </form>
-      </div>
-    </div>
+        </>
+      )}
+    </DialogShell>
   );
 }
