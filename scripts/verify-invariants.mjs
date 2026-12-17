@@ -34,7 +34,9 @@ async function loadProductionModules(tmpDir) {
         export * as htmlParser from './services/htmlBookmarkParser.ts';
         export * as storage from './services/storageService.ts';
         export * as search from './services/searchService.ts';
+        export * as bookmarks from './services/bookmarkService.ts';
         export * as settingsStore from './store/useSettingsStore.ts';
+        export * as bookmarkStore from './store/useBookmarkStore.ts';
       `,
       resolveDir: srcDir,
       loader: 'ts',
@@ -246,7 +248,9 @@ try {
     htmlParser: htmlParserMod,
     storage: storageMod,
     search: searchMod,
+    bookmarks: bookmarksMod,
     settingsStore: settingsStoreMod,
+    bookmarkStore: bookmarkStoreMod,
   } = await loadProductionModules(tmpDir);
 
   await test('isSafeBookmarkUrl allows safe protocols and blocks javascript:/data:/vbscript:/place:', () => {
@@ -437,6 +441,136 @@ try {
 
     console.log(
       `        [metric] 3,000 bookmarks: Stage 1 raw=${stage1Ms.toFixed(2)} ms, Stage 2 lazy pinyin=${stage2Ms.toFixed(1)} ms`
+    );
+  });
+
+  await test('Cross-tab storage sync updates live store and prevents stale tab overwrite', async () => {
+    const changeListeners = new Set();
+    const backing = {};
+    globalThis.chrome = {
+      storage: {
+        local: {
+          async get(keys) {
+            const list = Array.isArray(keys) ? keys : [keys];
+            const res = {};
+            for (const k of list) {
+              if (k in backing) res[k] = backing[k];
+            }
+            return res;
+          },
+          async set(obj) {
+            for (const [k, v] of Object.entries(obj)) {
+              backing[k] = structuredClone(v);
+            }
+          },
+          async remove(key) {
+            delete backing[key];
+          },
+        },
+        onChanged: {
+          addListener(fn) {
+            changeListeners.add(fn);
+          },
+          removeListener(fn) {
+            changeListeners.delete(fn);
+          },
+        },
+      },
+    };
+
+    const store = settingsStoreMod.useSettingsStore;
+    assert.equal(
+      typeof store.getState().startSettingsSync,
+      'function',
+      'useSettingsStore must expose startSettingsSync()'
+    );
+    await store.getState().initSettings();
+    const unsub = store.getState().startSettingsSync();
+    try {
+      // Simulate Tab B updating theme + starring bm_remote in chrome.storage.local
+      const remotePrefs = {
+        ...store.getState().settings,
+        theme: 'paper',
+        starredBookmarkIds: ['bm_remote'],
+      };
+      for (const fn of changeListeners) {
+        fn({ lumina_prefs_v2: { newValue: remotePrefs } }, 'local');
+      }
+
+      assert.equal(store.getState().settings.theme, 'paper');
+      assert.deepEqual(store.getState().settings.starredBookmarkIds, ['bm_remote']);
+      assert.equal(store.getState().starredSet.has('bm_remote'), true);
+
+      // Now Tab A stars bm_local and must keep bm_remote intact
+      store.getState().toggleStarBookmark('bm_local');
+      assert.deepEqual(store.getState().settings.starredBookmarkIds, ['bm_remote', 'bm_local']);
+    } finally {
+      unsub();
+    }
+  });
+
+  await test('Form & service URL normalization rejects unsafe schemes and prepends https://', () => {
+    assert.throws(
+      () => bookmarksMod.normalizeUrl('javascript:alert(1)'),
+      'normalizeUrl must reject javascript: scheme'
+    );
+    assert.throws(
+      () => bookmarksMod.normalizeUrl('data:text/html,<h1>x</h1>'),
+      'normalizeUrl must reject data: scheme'
+    );
+    assert.equal(bookmarksMod.normalizeUrl('github.com/soapwong'), 'https://github.com/soapwong');
+    assert.equal(bookmarksMod.normalizeUrl('chrome://bookmarks'), 'chrome://bookmarks');
+
+    assert.equal(
+      typeof storageMod.normalizeSafeSearchTemplate,
+      'function',
+      'storageService must export normalizeSafeSearchTemplate'
+    );
+    assert.equal(
+      storageMod.normalizeSafeSearchTemplate('github.com/search?q={q}'),
+      'https://github.com/search?q={q}'
+    );
+    assert.equal(
+      storageMod.normalizeSafeSearchTemplate('https://example.com/find'),
+      'https://example.com/find?q={q}'
+    );
+    assert.equal(storageMod.normalizeSafeSearchTemplate('javascript:alert({q})'), null);
+  });
+
+  await test('Bookmark store catches Chrome API mutation failures, refreshes tree, and shows danger toast', async () => {
+    let getTreeCalls = 0;
+    globalThis.chrome = {
+      bookmarks: {
+        async getTree() {
+          getTreeCalls++;
+          return [{ id: '0', title: '', children: [{ id: '1', title: '书签栏', children: [] }] }];
+        },
+        async move() {
+          throw new Error('Cannot move folder into itself');
+        },
+      },
+    };
+
+    const bmStore = bookmarkStoreMod.useBookmarkStore;
+    bmStore.getState().clearToast();
+    getTreeCalls = 0;
+
+    // Must not throw unhandled rejection
+    await bmStore.getState().moveNode('f1', { parentId: 'f2' });
+    assert.ok(getTreeCalls >= 1, 'store must refresh bookmark tree after failed write');
+    assert.equal(bmStore.getState().toast?.tone, 'danger');
+  });
+
+  await test('CommandPalette, TopBar, and FaviconAvatar guard IME composition and URL state reset', () => {
+    const paletteCode = fs.readFileSync(path.join(srcDir, 'components/CommandPalette.tsx'), 'utf8');
+    const topBarCode = fs.readFileSync(path.join(srcDir, 'components/TopBar.tsx'), 'utf8');
+    const avatarCode = fs.readFileSync(path.join(srcDir, 'components/FaviconAvatar.tsx'), 'utf8');
+
+    assert.ok(paletteCode.includes('isComposing'), 'CommandPalette must guard IME composition Enter');
+    assert.ok(topBarCode.includes('isComposing'), 'TopBar search input must guard IME composition Enter');
+    assert.ok(
+      avatarCode.includes('useEffect') && avatarCode.includes('faviconUrl'),
+      'FaviconAvatar must reset img load/error state when faviconUrl changes'
     );
   });
 } finally {
