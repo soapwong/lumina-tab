@@ -6,6 +6,8 @@ import {
   PRESET_EMOJIS,
   type AccentColorKey,
 } from '../types/settings';
+import { normalizeSafeBookmarkUrl } from '../services/bookmarkService';
+import { useBookmarkStore } from '../store/useBookmarkStore';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { getCategoryAccentKey } from './CategorySection';
 import { DialogShell } from './DialogShell';
@@ -22,14 +24,14 @@ interface BookmarkModalProps {
   modal: ModalState | null;
   folderOptions: FolderOption[];
   onClose: () => void;
-  onAddBookmark: (input: { parentId: string; title: string; url: string }) => Promise<string | void>;
+  onAddBookmark: (input: { parentId: string; title: string; url: string }) => Promise<string | null | void>;
   onEditBookmark: (
     id: string,
     changes: { title: string; url: string; newParentId: string; oldParentId: string }
-  ) => Promise<void>;
-  onAddFolder: (input: { parentId: string; title: string }) => Promise<void>;
-  onRenameFolder: (id: string, title: string) => Promise<void>;
-  onConfirmDelete: (id: string, isFolder: boolean, title: string) => Promise<void>;
+  ) => Promise<boolean | void>;
+  onAddFolder: (input: { parentId: string; title: string }) => Promise<boolean | void>;
+  onRenameFolder: (id: string, title: string) => Promise<boolean | void>;
+  onConfirmDelete: (id: string, isFolder: boolean, title: string) => Promise<boolean | void>;
 }
 
 export function BookmarkModal({
@@ -44,6 +46,7 @@ export function BookmarkModal({
 }: BookmarkModalProps) {
   const setCategoryMeta = useSettingsStore((s) => s.setCategoryMeta);
   const setBookmarkMeta = useSettingsStore((s) => s.setBookmarkMeta);
+  const showToast = useBookmarkStore((s) => s.showToast);
 
   const [title, setTitle] = useState('');
   const [url, setUrl] = useState('');
@@ -87,10 +90,18 @@ export function BookmarkModal({
     if (!modal || submitting) return;
     setSubmitting(true);
     try {
+      let shouldClose = true;
       if (modal.kind === 'add-bookmark') {
         if (!title.trim() || !url.trim()) return;
-        const createdId = await onAddBookmark({ parentId, title: title.trim(), url: url.trim() });
-        if (createdId && (note.trim() || emoji.trim())) {
+        const safeUrl = normalizeSafeBookmarkUrl(url);
+        if (!safeUrl) {
+          showToast('仅支持 http、https、chrome、edge 或 file 链接', 'danger');
+          return;
+        }
+        const createdId = await onAddBookmark({ parentId, title: title.trim(), url: safeUrl });
+        if (createdId === null) {
+          shouldClose = false;
+        } else if (createdId && (note.trim() || emoji.trim())) {
           setBookmarkMeta(createdId, {
             note: note.trim() || undefined,
             emoji: emoji.trim() || undefined,
@@ -98,31 +109,43 @@ export function BookmarkModal({
         }
       } else if (modal.kind === 'edit-bookmark') {
         if (!title.trim() || !url.trim()) return;
-        await onEditBookmark(modal.bookmark.id, {
+        const safeUrl = normalizeSafeBookmarkUrl(url);
+        if (!safeUrl) {
+          showToast('仅支持 http、https、chrome、edge 或 file 链接', 'danger');
+          return;
+        }
+        const ok = await onEditBookmark(modal.bookmark.id, {
           title: title.trim(),
-          url: url.trim(),
+          url: safeUrl,
           newParentId: parentId,
           oldParentId: modal.bookmark.parentId,
         });
-        setBookmarkMeta(modal.bookmark.id, {
-          note: note.trim() || undefined,
-          emoji: emoji.trim() || undefined,
-        });
+        if (ok === false) {
+          shouldClose = false;
+        } else {
+          setBookmarkMeta(modal.bookmark.id, {
+            note: note.trim() || undefined,
+            emoji: emoji.trim() || undefined,
+          });
+        }
       } else if (modal.kind === 'add-folder') {
         if (!title.trim()) return;
-        await onAddFolder({ parentId, title: title.trim() });
+        const ok = await onAddFolder({ parentId, title: title.trim() });
+        if (ok === false) shouldClose = false;
       } else if (modal.kind === 'rename-folder') {
         if (!title.trim()) return;
-        await onRenameFolder(modal.folderId, title.trim());
+        const ok = await onRenameFolder(modal.folderId, title.trim());
+        if (ok === false) shouldClose = false;
       } else if (modal.kind === 'customize-category') {
         setCategoryMeta(modal.category.id, {
           emoji: emoji.trim() || undefined,
           accent,
         });
       } else if (modal.kind === 'confirm-delete') {
-        await onConfirmDelete(modal.id, modal.isFolder, modal.title);
+        const ok = await onConfirmDelete(modal.id, modal.isFolder, modal.title);
+        if (ok === false) shouldClose = false;
       }
-      onClose();
+      if (shouldClose) onClose();
     } finally {
       setSubmitting(false);
     }

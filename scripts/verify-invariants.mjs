@@ -160,7 +160,7 @@ function makeHeavyFixture() {
   };
 }
 
-console.log('\nRunning Lumina Tab v1.4.0 invariant verification suite...\n');
+console.log('\nRunning Lumina Tab v1.4.1 invariant verification suite...\n');
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumina-verify-'));
 
@@ -184,11 +184,11 @@ try {
     );
   });
 
-  await test('dist/manifest.json and package.json are aligned at version 1.4.0', () => {
+  await test('dist/manifest.json and package.json are aligned at version 1.4.1', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(distDir, 'manifest.json'), 'utf8'));
     const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
-    assert.equal(manifest.version, '1.4.0');
-    assert.equal(pkg.version, '1.4.0');
+    assert.equal(manifest.version, '1.4.1');
+    assert.equal(pkg.version, '1.4.1');
   });
 
   // 2. Source structural & UI regression invariants
@@ -504,6 +504,19 @@ try {
       // Now Tab A stars bm_local and must keep bm_remote intact
       store.getState().toggleStarBookmark('bm_local');
       assert.deepEqual(store.getState().settings.starredBookmarkIds, ['bm_remote', 'bm_local']);
+
+      // Simulate rapid consecutive writes in Tab A followed by delayed out-of-order self-echo of write 1
+      store.getState().setTheme('aurora');
+      const write1Snapshot = structuredClone(backing['lumina_prefs_v2']);
+      store.getState().setTheme('mist');
+      for (const fn of changeListeners) {
+        fn({ lumina_prefs_v2: { newValue: write1Snapshot } }, 'local');
+      }
+      assert.equal(
+        store.getState().settings.theme,
+        'mist',
+        'delayed self-echo of write 1 must not clobber write 2'
+      );
     } finally {
       unsub();
     }
@@ -569,8 +582,8 @@ try {
     assert.ok(paletteCode.includes('isComposing'), 'CommandPalette must guard IME composition Enter');
     assert.ok(topBarCode.includes('isComposing'), 'TopBar search input must guard IME composition Enter');
     assert.ok(
-      avatarCode.includes('useEffect') && avatarCode.includes('faviconUrl'),
-      'FaviconAvatar must reset img load/error state when faviconUrl changes'
+      avatarCode.includes('imgState.url === faviconUrl') && avatarCode.includes('key={faviconUrl}'),
+      'FaviconAvatar must scope img load/error state directly to faviconUrl'
     );
   });
 } finally {

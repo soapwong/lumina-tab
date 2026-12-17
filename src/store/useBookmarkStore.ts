@@ -49,19 +49,19 @@ interface BookmarkState {
   showToast: (message: string, tone?: ToastNotice['tone']) => void;
   clearToast: () => void;
 
-  addBookmark: (input: { parentId: string; title: string; url: string }) => Promise<string>;
-  addFolder: (input: { parentId: string; title: string }) => Promise<void>;
-  editNode: (id: string, changes: { title?: string; url?: string; newParentId?: string; oldParentId?: string }) => Promise<void>;
-  moveNode: (id: string, destination: { parentId: string; index?: number }, toastLabel?: string) => Promise<void>;
-  deleteNode: (id: string, isFolder: boolean, title: string) => Promise<void>;
-  batchMoveBookmarks: (ids: string[], parentId: string, targetLabel: string) => Promise<void>;
-  batchDeleteBookmarks: (ids: string[]) => Promise<void>;
-  batchDeleteFolders: (ids: string[]) => Promise<void>;
+  addBookmark: (input: { parentId: string; title: string; url: string }) => Promise<string | null>;
+  addFolder: (input: { parentId: string; title: string }) => Promise<boolean>;
+  editNode: (id: string, changes: { title?: string; url?: string; newParentId?: string; oldParentId?: string }) => Promise<boolean>;
+  moveNode: (id: string, destination: { parentId: string; index?: number }, toastLabel?: string) => Promise<boolean>;
+  deleteNode: (id: string, isFolder: boolean, title: string) => Promise<boolean>;
+  batchMoveBookmarks: (ids: string[], parentId: string, targetLabel: string) => Promise<boolean>;
+  batchDeleteBookmarks: (ids: string[]) => Promise<boolean>;
+  batchDeleteFolders: (ids: string[]) => Promise<boolean>;
   resetDemoBookmarks: () => Promise<void>;
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
-// Prevents duplicate getTree() fetches when a local mutation also triggers chrome.bookmarks.on* events
+let inFlightMutations = 0;
 let suppressExternalSyncUntil = 0;
 
 function collectSubtreeBookmarkIds(nodes: RawBookmarkNode[], targetId: string): string[] {
@@ -86,8 +86,26 @@ function collectSubtreeBookmarkIds(nodes: RawBookmarkNode[], targetId: string): 
   return ids.length > 0 ? ids : [targetId];
 }
 
-function suppressSyncWindow(ms = 220): void {
-  suppressExternalSyncUntil = Date.now() + ms;
+async function runBookmarkMutation<T>(
+  get: () => BookmarkState,
+  fallbackError: string,
+  work: () => Promise<T>
+): Promise<{ ok: true; value: T } | { ok: false }> {
+  inFlightMutations++;
+  try {
+    const value = await work();
+    await get().loadTree();
+    return { ok: true, value };
+  } catch (err) {
+    await get().loadTree();
+    get().showToast(err instanceof Error ? err.message : fallbackError, 'danger');
+    return { ok: false };
+  } finally {
+    inFlightMutations = Math.max(0, inFlightMutations - 1);
+    if (inFlightMutations === 0) {
+      suppressExternalSyncUntil = Date.now() + 140;
+    }
+  }
 }
 
 export const useBookmarkStore = create<BookmarkState>((set, get) => ({
@@ -121,7 +139,7 @@ export const useBookmarkStore = create<BookmarkState>((set, get) => ({
   startSync: () => {
     void get().loadTree();
     return subscribeBookmarkChanges(() => {
-      if (Date.now() < suppressExternalSyncUntil) return;
+      if (inFlightMutations > 0 || Date.now() < suppressExternalSyncUntil) return;
       void get().loadTree();
     });
   },
@@ -174,93 +192,113 @@ export const useBookmarkStore = create<BookmarkState>((set, get) => ({
   clearToast: () => set({ toast: null }),
 
   addBookmark: async (input) => {
-    suppressSyncWindow();
-    const created = await createBookmarkNode(input);
-    await get().loadTree();
+    const res = await runBookmarkMutation(get, '添加书签失败', () => createBookmarkNode(input));
+    if (!res.ok) return null;
     get().showToast(`已添加书签「${input.title}」`, 'success');
-    return created.id;
+    return res.value.id;
   },
 
   addFolder: async (input) => {
-    suppressSyncWindow();
-    await createFolderNode(input);
-    await get().loadTree();
+    const res = await runBookmarkMutation(get, '新建分类失败', () => createFolderNode(input));
+    if (!res.ok) return false;
     get().showToast(`已新建分类「${input.title}」`, 'success');
+    return true;
   },
 
   editNode: async (id, changes) => {
-    suppressSyncWindow();
-    if (changes.title !== undefined || changes.url !== undefined) {
-      await updateBookmarkNode(id, { title: changes.title, url: changes.url });
-    }
-    if (changes.newParentId && changes.newParentId !== changes.oldParentId) {
-      await moveBookmarkNode(id, { parentId: changes.newParentId });
-    }
-    await get().loadTree();
+    const res = await runBookmarkMutation(get, '保存修改失败', async () => {
+      if (changes.title !== undefined || changes.url !== undefined) {
+        await updateBookmarkNode(id, { title: changes.title, url: changes.url });
+      }
+      if (changes.newParentId && changes.newParentId !== changes.oldParentId) {
+        await moveBookmarkNode(id, { parentId: changes.newParentId });
+      }
+    });
+    if (!res.ok) return false;
     get().showToast('已保存修改', 'success');
+    return true;
   },
 
   moveNode: async (id, destination, toastLabel) => {
-    if (id.startsWith('ext_') || destination.parentId.startsWith('ext_')) return;
-    suppressSyncWindow();
-    await moveBookmarkNode(id, destination);
-    await get().loadTree();
+    if (id.startsWith('ext_') || destination.parentId.startsWith('ext_')) return false;
+    const res = await runBookmarkMutation(get, '移动收藏失败，已自动刷新', () =>
+      moveBookmarkNode(id, destination)
+    );
+    if (!res.ok) return false;
     if (toastLabel) {
       get().showToast(toastLabel, 'info');
     }
+    return true;
   },
 
   deleteNode: async (id, isFolder, title) => {
-    if (id.startsWith('ext_')) return;
+    if (id.startsWith('ext_')) return false;
     const idsToPrune = collectSubtreeBookmarkIds(get().rawTree, id);
-    suppressSyncWindow();
-    await removeBookmarkNode(id, isFolder);
-    useSettingsStore.getState().pruneOrphanedBookmarkData(idsToPrune);
-    await get().loadTree();
+    const res = await runBookmarkMutation(get, '删除失败，已自动刷新', async () => {
+      await removeBookmarkNode(id, isFolder);
+      useSettingsStore.getState().pruneOrphanedBookmarkData(idsToPrune);
+    });
+    if (!res.ok) return false;
     get().showToast(`已删除${isFolder ? '分类' : '书签'}「${title}」`, 'danger');
+    return true;
   },
 
   batchMoveBookmarks: async (ids, parentId, targetLabel) => {
-    if (parentId.startsWith('ext_')) return;
+    if (parentId.startsWith('ext_')) return false;
     const safeIds = ids.filter((id) => !id.startsWith('ext_'));
-    if (safeIds.length === 0) return;
-    suppressSyncWindow(Math.max(400, safeIds.length * 40));
-    for (const id of safeIds) {
-      await moveBookmarkNode(id, { parentId });
-    }
-    await get().loadTree();
+    if (safeIds.length === 0) return false;
+    const res = await runBookmarkMutation(get, '批量移动失败，已自动刷新', async () => {
+      for (const id of safeIds) {
+        await moveBookmarkNode(id, { parentId });
+      }
+    });
+    if (!res.ok) return false;
     set({ selectedBookmarkIds: [], selectedSet: new Set<string>(), batchMode: false });
     get().showToast(`已将 ${safeIds.length} 个书签移入「${targetLabel}」`, 'success');
+    return true;
   },
 
   batchDeleteBookmarks: async (ids) => {
     const safeIds = ids.filter((id) => !id.startsWith('ext_'));
-    if (safeIds.length === 0) return;
-    suppressSyncWindow(Math.max(400, safeIds.length * 40));
-    for (const id of safeIds) {
-      await removeBookmarkNode(id, false);
-    }
-    useSettingsStore.getState().pruneOrphanedBookmarkData(safeIds);
-    await get().loadTree();
+    if (safeIds.length === 0) return false;
+    const deletedIds: string[] = [];
+    const res = await runBookmarkMutation(get, '批量删除失败，已自动刷新', async () => {
+      try {
+        for (const id of safeIds) {
+          await removeBookmarkNode(id, false);
+          deletedIds.push(id);
+        }
+      } finally {
+        if (deletedIds.length > 0) {
+          useSettingsStore.getState().pruneOrphanedBookmarkData(deletedIds);
+        }
+      }
+    });
+    if (!res.ok) return false;
     set({ selectedBookmarkIds: [], selectedSet: new Set<string>(), batchMode: false });
-    get().showToast(`已批量删除 ${safeIds.length} 个书签`, 'danger');
+    get().showToast(`已批量删除 ${deletedIds.length} 个书签`, 'danger');
+    return true;
   },
 
   batchDeleteFolders: async (ids) => {
     const safeIds = ids.filter((id) => !id.startsWith('ext_'));
-    if (safeIds.length === 0) return;
-    suppressSyncWindow(Math.max(400, safeIds.length * 40));
-    for (const id of safeIds) {
-      await removeBookmarkNode(id, true);
-    }
-    await get().loadTree();
+    if (safeIds.length === 0) return false;
+    const res = await runBookmarkMutation(get, '清理空文件夹失败，已自动刷新', async () => {
+      for (const id of safeIds) {
+        await removeBookmarkNode(id, true);
+      }
+    });
+    if (!res.ok) return false;
     get().showToast(`已清理 ${safeIds.length} 个空文件夹`, 'success');
+    return true;
   },
 
   resetDemoBookmarks: async () => {
-    suppressSyncWindow();
-    resetMockBookmarks();
-    await get().loadTree();
-    get().showToast('已重置演示收藏夹数据', 'info');
+    const res = await runBookmarkMutation(get, '重置演示收藏夹失败', async () => {
+      resetMockBookmarks();
+    });
+    if (res.ok) {
+      get().showToast('已重置演示收藏夹数据', 'info');
+    }
   },
 }));

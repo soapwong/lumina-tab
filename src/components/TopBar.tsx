@@ -324,6 +324,11 @@ export const TopBar = memo(function TopBar({
               onSearchInteract();
               setInlineSearch(e.target.value);
             }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.nativeEvent.isComposing || e.keyCode === 229)) {
+                e.preventDefault();
+              }
+            }}
             placeholder={
               activeEngine.group === 'video'
                 ? `搜索收藏夹，或回车去 ${activeEngine.shortLabel} 搜视频...`

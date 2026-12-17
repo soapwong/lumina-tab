@@ -9,6 +9,7 @@ import {
   saveVisitsDebounced,
   saveVisitsImmediate,
   saveWallpaper,
+  subscribeSettingsChanges,
 } from '../services/storageService';
 import type { ExternalBookmarkImport } from '../types/bookmark';
 import {
@@ -30,6 +31,7 @@ interface SettingsState {
   starredSet: Set<string>;
   hydrated: boolean;
   initSettings: () => Promise<void>;
+  startSettingsSync: () => () => void;
   updateSettings: (partial: Partial<UserSettings>) => void;
   setTheme: (theme: ThemeId) => void;
   setSubCategoryViewMode: (mode: SubCategoryViewMode) => void;
@@ -76,6 +78,17 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       hydrated: true,
     });
   },
+
+  startSettingsSync: () =>
+    subscribeSettingsChanges((patch) => {
+      const cur = get().settings;
+      const next: UserSettings = { ...cur, ...patch };
+      const nextStarredSet =
+        patch.starredBookmarkIds !== undefined
+          ? new Set(patch.starredBookmarkIds)
+          : get().starredSet;
+      set({ settings: next, starredSet: nextStarredSet });
+    }),
 
   updateSettings: (partial) => {
     const cur = get().settings;

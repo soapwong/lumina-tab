@@ -73,7 +73,7 @@ export async function uploadConfigToWebDav(
 
   const payload = {
     app: 'lumina-tab',
-    version: '1.4.0',
+    version: '1.4.1',
     syncedAt: new Date().toISOString(),
     settings: safeSettings,
   };

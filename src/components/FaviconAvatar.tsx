@@ -38,8 +38,14 @@ export function FaviconAvatar({
   customBadgeColor,
 }: FaviconAvatarProps) {
   const faviconUrl = getExtensionFaviconUrl(url, 64);
-  const [imgFailed, setImgFailed] = useState(false);
-  const [imgLoaded, setImgLoaded] = useState(false);
+  const [imgState, setImgState] = useState<{
+    url: string | null;
+    loaded: boolean;
+    failed: boolean;
+  }>({ url: faviconUrl, loaded: false, failed: false });
+
+  const imgLoaded = imgState.url === faviconUrl && imgState.loaded;
+  const imgFailed = imgState.url === faviconUrl && imgState.failed;
 
   const monogram = getMonogramStyle(title, domain);
   const accentStyle = customBadgeColor ? ACCENT_PALETTE[customBadgeColor] : null;
@@ -83,12 +89,13 @@ export function FaviconAvatar({
 
       {showImage && (
         <img
+          key={faviconUrl}
           src={faviconUrl!}
           alt=""
           loading="lazy"
           decoding="async"
-          onLoad={() => setImgLoaded(true)}
-          onError={() => setImgFailed(true)}
+          onLoad={() => setImgState({ url: faviconUrl, loaded: true, failed: false })}
+          onError={() => setImgState({ url: faviconUrl, loaded: false, failed: true })}
           className={`absolute inset-0 m-auto object-contain transition-opacity duration-150 ${IMG_SIZE_CLASSES[size]} ${
             imgLoaded ? 'opacity-100' : 'opacity-0'
           }`}

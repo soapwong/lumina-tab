@@ -8,6 +8,7 @@ import type {
   SubGroupNode,
 } from '../types/bookmark';
 import { extractDomain } from './faviconService';
+import { isSafeBookmarkUrl } from './htmlBookmarkParser';
 import { INITIAL_MOCK_TREE } from './mockBookmarks';
 
 const MOCK_STORAGE_KEY = 'lumina_mock_bookmarks_v1';
@@ -543,13 +544,21 @@ export function subscribeBookmarkChanges(onChange: () => void): () => void {
   };
 }
 
-export function normalizeUrl(raw: string): string {
+export function normalizeSafeBookmarkUrl(raw: string): string | null {
   const trimmed = raw.trim();
-  if (!trimmed) return 'https://';
-  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
-    return trimmed;
+  if (!trimmed) return null;
+  const candidate = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)
+    ? trimmed
+    : `https://${trimmed}`;
+  return isSafeBookmarkUrl(candidate) ? candidate : null;
+}
+
+export function normalizeUrl(raw: string): string {
+  const safe = normalizeSafeBookmarkUrl(raw);
+  if (!safe) {
+    throw new Error('仅支持 http、https、chrome、edge 或 file 链接');
   }
-  return `https://${trimmed}`;
+  return safe;
 }
 
 /**

@@ -95,7 +95,7 @@ export function BackupSyncSection() {
 
     const exportPayload = {
       app: 'lumina-tab',
-      version: '1.4.0',
+      version: '1.4.1',
       exportedAt: new Date().toISOString(),
       settings: {
         ...currentSettings,

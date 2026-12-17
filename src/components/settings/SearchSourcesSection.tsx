@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, Plus, Trash2 } from 'lucide-react';
+import { normalizeSafeSearchTemplate } from '../../services/storageService';
 import { getAllSearchSources, type SearchSourceGroup } from '../../types/settings';
 import { useBookmarkStore } from '../../store/useBookmarkStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
@@ -30,7 +31,11 @@ export function SearchSourcesSection() {
       showToast('请填写搜索源名称与包含 {q} 的搜索网址', 'danger');
       return;
     }
-    const urlTemplate = url.includes('{q}') ? url : `${url}${url.includes('?') ? '&' : '?'}q={q}`;
+    const urlTemplate = normalizeSafeSearchTemplate(url);
+    if (!urlTemplate) {
+      showToast('请输入有效的 http 或 https 搜索地址', 'danger');
+      return;
+    }
     const created = addCustomSearchSource({
       name,
       shortLabel: name.slice(0, 6),

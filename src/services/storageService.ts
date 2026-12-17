@@ -57,9 +57,51 @@ async function readRawMap(keys: string[]): Promise<Record<string, unknown>> {
   return out;
 }
 
+const recentSelfWriteTokens = new Map<string, Set<string>>();
+
+function tokenForSerialized(serialized: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < serialized.length; i++) {
+    hash ^= serialized.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `${serialized.length}:${hash >>> 0}`;
+}
+
+function trackChromeSelfWrite(key: string, token: string): void {
+  let set = recentSelfWriteTokens.get(key);
+  if (!set) {
+    set = new Set<string>();
+    recentSelfWriteTokens.set(key, set);
+  }
+  set.add(token);
+  setTimeout(() => {
+    set?.delete(token);
+    if (set && set.size === 0) {
+      recentSelfWriteTokens.delete(key);
+    }
+  }, 2000);
+}
+
+function consumeChromeSelfWrite(key: string, token: string): boolean {
+  const set = recentSelfWriteTokens.get(key);
+  if (!set || !set.has(token)) return false;
+  set.delete(token);
+  if (set.size === 0) {
+    recentSelfWriteTokens.delete(key);
+  }
+  return true;
+}
+
 async function writeRawEntry(key: string, value: unknown): Promise<void> {
+  const serialized = value === null || value === undefined ? 'null' : JSON.stringify(value);
+  const usingChrome = hasChromeStorage();
+  const token = usingChrome ? tokenForSerialized(serialized) : null;
+  if (token) {
+    trackChromeSelfWrite(key, token);
+  }
   try {
-    if (hasChromeStorage()) {
+    if (usingChrome) {
       if (value === null || value === undefined) {
         await chrome.storage.local.remove(key);
       } else {
@@ -68,9 +110,12 @@ async function writeRawEntry(key: string, value: unknown): Promise<void> {
     } else if (value === null || value === undefined) {
       localStorage.removeItem(key);
     } else {
-      localStorage.setItem(key, JSON.stringify(value));
+      localStorage.setItem(key, serialized);
     }
   } catch (err) {
+    if (token) {
+      consumeChromeSelfWrite(key, token);
+    }
     console.warn(`[Lumina] Failed to persist ${key}:`, err);
   }
 }
@@ -114,9 +159,35 @@ function isPlainRecord(val: unknown): val is Record<string, unknown> {
   return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
 }
 
+export function normalizeSafeSearchTemplate(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  const withScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)
+    ? trimmed
+    : `https://${trimmed}`;
+  const withQuery = withScheme.includes('{q}')
+    ? withScheme
+    : `${withScheme}${withScheme.includes('?') ? '&' : '?'}q={q}`;
+  try {
+    const parsed = new URL(withQuery.replaceAll('{q}', 'test'));
+    if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.hostname) {
+      return withQuery;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 function isSafeSearchTemplate(template: string): boolean {
-  const t = template.trim().toLowerCase();
-  return t.startsWith('https://') || t.startsWith('http://');
+  const trimmed = template.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed.replaceAll('{q}', 'test'));
+    return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
 }
 
 export function sanitizeImportedSettings(raw: Partial<UserSettings>): Partial<UserSettings> {
@@ -365,4 +436,108 @@ export async function loadSettings(): Promise<UserSettings> {
   }
   syncThemeBootHint(DEFAULT_SETTINGS.theme);
   return { ...DEFAULT_SETTINGS };
+}
+
+export function parseStorageChanges(
+  changes: Record<string, { newValue?: unknown }>
+): Partial<UserSettings> | null {
+  const patch: Partial<UserSettings> = {};
+  let touched = false;
+
+  if (STORAGE_KEYS.PREFS in changes) {
+    const val = changes[STORAGE_KEYS.PREFS]?.newValue;
+    if (isPlainRecord(val)) {
+      const sanitized = sanitizeImportedSettings(val as Partial<UserSettings>);
+      Object.assign(patch, sanitized);
+      patch.webdav = isPlainRecord(val.webdav)
+        ? { ...DEFAULT_SETTINGS.webdav, ...(val.webdav as Partial<UserSettings['webdav']>) }
+        : { ...DEFAULT_SETTINGS.webdav };
+      if (patch.theme) {
+        syncThemeBootHint(patch.theme);
+      }
+      touched = true;
+    }
+  }
+
+  if (STORAGE_KEYS.VISITS in changes) {
+    const val = changes[STORAGE_KEYS.VISITS]?.newValue;
+    patch.bookmarkVisits = isPlainRecord(val)
+      ? (val as Record<string, BookmarkVisitStat>)
+      : {};
+    touched = true;
+  }
+
+  if (STORAGE_KEYS.WALLPAPER in changes) {
+    const val = changes[STORAGE_KEYS.WALLPAPER]?.newValue;
+    patch.wallpaperDataUrl = typeof val === 'string' ? val : null;
+    touched = true;
+  }
+
+  if (STORAGE_KEYS.EXTERNAL in changes) {
+    const val = changes[STORAGE_KEYS.EXTERNAL]?.newValue;
+    patch.externalBookmarkImport = hydrateExternalImport(
+      val as ExternalBookmarkImport | null | undefined
+    );
+    touched = true;
+  }
+
+  return touched ? patch : null;
+}
+
+export function subscribeSettingsChanges(
+  onPatch: (patch: Partial<UserSettings>) => void
+): () => void {
+  const trackedKeys = new Set<string>(Object.values(STORAGE_KEYS));
+
+  if (hasChromeStorage() && chrome.storage.onChanged) {
+    const handleChromeChange = (
+      changes: Record<string, chrome.storage.StorageChange>,
+      areaName: string
+    ) => {
+      if (areaName !== 'local') return;
+      const filtered: Record<string, { newValue?: unknown }> = {};
+      let hasExternalChange = false;
+
+      for (const [key, change] of Object.entries(changes)) {
+        if (!trackedKeys.has(key)) continue;
+        const incomingJson =
+          change.newValue === null || change.newValue === undefined
+            ? 'null'
+            : JSON.stringify(change.newValue);
+        if (consumeChromeSelfWrite(key, tokenForSerialized(incomingJson))) {
+          continue;
+        }
+        filtered[key] = change;
+        hasExternalChange = true;
+      }
+
+      if (!hasExternalChange) return;
+      const patch = parseStorageChanges(filtered);
+      if (patch) onPatch(patch);
+    };
+
+    chrome.storage.onChanged.addListener(handleChromeChange);
+    return () => chrome.storage.onChanged.removeListener(handleChromeChange);
+  }
+
+  if (typeof window === 'undefined') {
+    return () => {};
+  }
+
+  const handleWindowStorage = (e: StorageEvent) => {
+    if (!e.key || !trackedKeys.has(e.key)) return;
+    let parsed: unknown = undefined;
+    if (e.newValue !== null) {
+      try {
+        parsed = JSON.parse(e.newValue);
+      } catch {
+        return;
+      }
+    }
+    const patch = parseStorageChanges({ [e.key]: { newValue: parsed } });
+    if (patch) onPatch(patch);
+  };
+
+  window.addEventListener('storage', handleWindowStorage);
+  return () => window.removeEventListener('storage', handleWindowStorage);
 }

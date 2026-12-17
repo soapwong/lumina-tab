@@ -77,6 +77,7 @@ export function CommandPalette({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.userAgent);
     if (e.key.toLowerCase() === 'k' && (isMac ? e.metaKey : e.altKey)) {
       e.preventDefault();

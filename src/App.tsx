@@ -106,6 +106,7 @@ export default function App() {
   const enableNumberHotkeys = useSettingsStore((s) => s.settings.enableNumberHotkeys);
 
   const initSettings = useSettingsStore((s) => s.initSettings);
+  const startSettingsSync = useSettingsStore((s) => s.startSettingsSync);
   const toggleStarBookmark = useSettingsStore((s) => s.toggleStarBookmark);
   const recordSearchHistory = useSettingsStore((s) => s.recordSearchHistory);
   const recordBookmarkVisit = useSettingsStore((s) => s.recordBookmarkVisit);
@@ -136,12 +137,15 @@ export default function App() {
   const modalRef = useRef<ModalState | null>(null);
   modalRef.current = modal;
 
-  // Initialize settings & bookmark live sync
   useEffect(() => {
     void initSettings();
-    const unsubscribe = startSync();
-    return unsubscribe;
-  }, [initSettings, startSync]);
+    const unsubscribeSettings = startSettingsSync();
+    const unsubscribeBookmarks = startSync();
+    return () => {
+      unsubscribeSettings();
+      unsubscribeBookmarks();
+    };
+  }, [initSettings, startSettingsSync, startSync]);
 
   // Subscribe to MV3 background commands (active-tab targeted via chrome.tabs.sendMessage)
   useEffect(() => {
